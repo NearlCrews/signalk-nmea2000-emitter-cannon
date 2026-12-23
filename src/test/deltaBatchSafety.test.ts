@@ -48,6 +48,68 @@ function alert(path: string, message: string, alertId?: number) {
 	};
 }
 
+describe("Raymarine alarm path exclusion", () => {
+	const gnss = "notifications.navigation.gnss";
+	const push = (path: string, value: unknown) => ({
+		context: "vessels.self",
+		updates: [{ $source: "x20p", values: [{ path, value }] }],
+	});
+	const active = { state: "warn", method: ["visual"] };
+
+	it("maps every GNSS notification to GPS Failure by default", async () => {
+		const conversion = createRaymarineAlarmsConversion(appForDeltas(), plugin);
+		conversion.onOptionsLoaded?.({ enabled: true });
+		const output = await invoke(conversion, push(`${gnss}.spoofing`, active));
+		expect(output.map((message) => message.fields.alarmId)).toEqual(["GPS Failure"]);
+	});
+
+	it("reports a lost fix while excluded GNSS warnings stay off the bus", async () => {
+		const conversion = createRaymarineAlarmsConversion(appForDeltas(), plugin);
+		conversion.onOptionsLoaded?.({
+			enabled: true,
+			excludePaths: `${gnss}.spoofing, ${gnss}.jamming`,
+		});
+		const spoofing = push(`${gnss}.spoofing`, active);
+		expect(conversion.acceptsInput?.(spoofing)).toBe(false);
+		expect(await invoke(conversion, spoofing)).toEqual([]);
+
+		const output = await invoke(conversion, push(`${gnss}.fix`, active));
+		expect(output.map((message) => message.fields.alarmId)).toEqual(["GPS Failure"]);
+	});
+
+	it("drops an active alarm when its path is excluded by a config change", async () => {
+		const conversion = createRaymarineAlarmsConversion(appForDeltas(), plugin);
+		conversion.onOptionsLoaded?.({ enabled: true });
+		await invoke(conversion, push(`${gnss}.spoofing`, active));
+
+		conversion.onOptionsLoaded?.({ enabled: true, excludePaths: `${gnss}.spoofing` });
+		const output = await invoke(conversion, push("notifications.navigation.anchor", active));
+		expect(output.map((message) => message.fields.alarmId)).toEqual(["Deep Anchor"]);
+	});
+
+	it.each([null, { state: "normal" }])(
+		"clears on %j from the same source and path only",
+		async (clear) => {
+			const conversion = createRaymarineAlarmsConversion(appForDeltas(), plugin);
+			conversion.onOptionsLoaded?.({ enabled: true });
+			await invoke(conversion, push(`${gnss}.spoofing`, active));
+
+			const otherSource = push(`${gnss}.spoofing`, clear);
+			const [update] = otherSource.updates;
+			if (update) update.$source = "another-plugin";
+			const held = await invoke(conversion, otherSource);
+			expect(held.map((message) => message.fields.alarmStatus)).toEqual([
+				"Alarm condition met and not silenced",
+			]);
+
+			const cleared = await invoke(conversion, push(`${gnss}.spoofing`, clear));
+			expect(cleared.map((message) => message.fields.alarmStatus)).toEqual([
+				"Alarm condition not met",
+			]);
+		},
+	);
+});
+
 describe("batched delta safety", () => {
 	it("uses $source to drop NMEA 2000 AIS input", async () => {
 		const conversion = createAisConversion(appForDeltas(), plugin);

@@ -11,6 +11,16 @@ function sourceOptions(
 	return [{ value: "", label: defaultLabel }, ...values.map((value) => ({ value, label: value }))];
 }
 
+// Comma-separated notification paths a conversion leaves alone; read by
+// parseExcludePaths in utils/notificationUtils.ts.
+const EXCLUDE_PATHS_META: ExtrasMeta = {
+	type: "field",
+	key: "excludePaths",
+	label: "Exclude Paths",
+	control: "text",
+	default: "",
+};
+
 const EXTRAS_BY_OPTION_KEY: Record<string, ExtrasMeta> = {
 	AC_STATUS: { type: "acMapping", minRows: 0 },
 	BATTERY: { type: "batteryMapping", minRows: 0 },
@@ -34,12 +44,30 @@ const EXTRAS_BY_OPTION_KEY: Record<string, ExtrasMeta> = {
 	EXHAUST_TEMPERATURE: { type: "exhaustMapping", minRows: 0 },
 	SWITCH_BANK: { type: "switchBankMapping", minRows: 0 },
 	DC_VOLTAGE_CURRENT: { type: "dcMapping", minRows: 0 },
-	NOTIFICATIONS: {
-		type: "field",
-		key: "excludePaths",
-		label: "Exclude Paths",
-		control: "text",
-		default: "",
+	NOTIFICATIONS: EXCLUDE_PATHS_META,
+	RAYMARINE_ALARMS: EXCLUDE_PATHS_META,
+	COG_SOG: {
+		type: "fields",
+		fields: [
+			{
+				key: "emptyCourse",
+				label: "When the course is empty",
+				control: "select",
+				default: "",
+				options: [
+					{ value: "", label: "Send as not available" },
+					{ value: "hold", label: "Hold the last course below 2 knots" },
+				],
+			},
+			{
+				key: "initialCourse",
+				label: "Course to hold until the first valid one, in degrees",
+				control: "number",
+				default: 0,
+				min: 0,
+				max: 359,
+			},
+		],
 	},
 	ENVIRONMENT_PARAMETERS: {
 		type: "fields",

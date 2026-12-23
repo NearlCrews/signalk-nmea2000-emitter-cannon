@@ -6,7 +6,7 @@ import {
 } from "../constants.js";
 import { classifySourceOrigin, SOURCE_ORIGIN } from "../recommendation/busSource.js";
 import type { ConversionModule, N2KMessage, SignalKApp, SignalKPlugin } from "../types/index.js";
-import { isClearState } from "../utils/notificationUtils.js";
+import { isClearState, parseExcludePaths } from "../utils/notificationUtils.js";
 import { matchPathPrefix, pathMatchesPrefix } from "../utils/pathUtils.js";
 
 interface AlarmValue {
@@ -121,6 +121,7 @@ export default function createRaymarineAlarmsConversion(
 	// derive one receiver-visible PGN for each wire alarm identity.
 	const contributorsBySourcePath = new Map<string, ActiveAlarmContributor>();
 	let receiverVisiblePgns = new Map<string, N2KMessage>();
+	let excludePrefixes: string[] = [];
 	const pendingClears = new Map<string, PendingAlarmClear>();
 
 	function buildAlarmPgn(alarmId: string, silenced: boolean): N2KMessage {
@@ -200,6 +201,9 @@ export default function createRaymarineAlarmsConversion(
 			for (const update of deltaUpdate.values) {
 				if (!update || typeof update.path !== "string") continue;
 				if (pathMatchesPrefix(update.path, "notifications.nmea")) {
+					continue;
+				}
+				if (excludePrefixes.some((prefix) => pathMatchesPrefix(update.path, prefix))) {
 					continue;
 				}
 				const alarmId = alarmIdForPath(update.path);
@@ -288,6 +292,14 @@ export default function createRaymarineAlarmsConversion(
 		context: VESSELS_SELF_CONTEXT,
 		sourceType: SOURCE_TYPE.SUBSCRIPTION,
 		acceptsInput: (delta: unknown): boolean => acceptedAlarmUpdates(delta).length > 0,
+		onOptionsLoaded: (options) => {
+			excludePrefixes = parseExcludePaths(options.excludePaths);
+			// A path excluded by this config can no longer deliver its own clear, so
+			// a contributor kept from the previous one would hold its alarm forever.
+			contributorsBySourcePath.clear();
+			receiverVisiblePgns = new Map();
+			pendingClears.clear();
+		},
 		callback: (delta: unknown): N2KMessage[] => {
 			const accepted = acceptedAlarmUpdates(delta);
 			if (accepted.length === 0) return [];

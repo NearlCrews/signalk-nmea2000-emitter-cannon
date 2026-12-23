@@ -8,7 +8,7 @@ import {
 import { classifySourceOrigin, SOURCE_ORIGIN } from "../recommendation/busSource.js";
 import type { ConversionModule, N2KMessage, SignalKApp } from "../types/index.js";
 import { isDebugEnabled } from "../utils/debugUtils.js";
-import { isClearState } from "../utils/notificationUtils.js";
+import { isClearState, parseExcludePaths } from "../utils/notificationUtils.js";
 import { matchPathPrefix, pathMatchesPrefix } from "../utils/pathUtils.js";
 
 // Local copy of @signalk/server-api's `hasValues` type guard. Importing it as a
@@ -460,11 +460,7 @@ export default function createNotificationsConversion(
 		sourceType: SOURCE_TYPE.SUBSCRIPTION,
 		acceptsInput: (delta: unknown) => deltaIsAccepted(delta),
 		onOptionsLoaded: (options) => {
-			const raw = typeof options.excludePaths === "string" ? options.excludePaths : "";
-			excludePrefixes = raw
-				.split(",")
-				.map((s) => s.trim())
-				.filter((s) => s.length > 0);
+			excludePrefixes = parseExcludePaths(options.excludePaths);
 			// Reset alert state on config change so newly excluded paths don't
 			// leak through stale cached PGNs.
 			resetState();

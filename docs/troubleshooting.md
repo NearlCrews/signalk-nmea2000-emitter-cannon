@@ -185,6 +185,38 @@ retained and **Retry path inventory** appears with the error. Publisher filters 
 mapped paths are under **Advanced publisher filters** and should normally stay
 on **All publishers**.
 
+## A Garmin display flashes the position or reports GPS lost at the dock
+
+Many NMEA 0183 receivers leave the course empty when the boat is not moving, so
+PGN 129026 goes out with the course marked not available. A Garmin GMI 20 with
+software 3.30 was reported to treat that as a lost GPS, although PGNs 129025 and
+129029 carry a good fix.
+
+Open the **COG and SOG** conversion and set **When the course is empty** to
+**Hold the last course below 2 knots**. The last valid course is then repeated
+while the speed is valid and below 2 knots. Under way, a missing course is still
+sent as not available, because an old one would mislead. Until the first valid
+course arrives, for example after a restart at the dock, the conversion sends
+the course set in the field below it, which is 0 degrees unless you change it.
+
+## A Raymarine display shows GPS Failure although the fix is good
+
+The `RAYMARINE_ALARMS` conversion reports every notification at or below
+`notifications.navigation.gnss` as the SeaTalk alarm `GPS Failure`, because
+SeaTalk has no closer alarm for spoofing, jamming, or an antenna fault. To
+report only a lost fix, list the others in its **Exclude Paths** field,
+separated by commas:
+
+```text
+notifications.navigation.gnss.spoofing, notifications.navigation.gnss.jamming
+```
+
+An alarm stays active until the same publisher sends `null`, or a value whose
+`state` is `normal` or `nominal`, on the same path. A publisher that stops
+without doing so leaves the alarm on, because silence can also mean that the
+publisher failed while the danger remains. Restarting Emitter Cannon drops
+the alarm.
+
 ## Multiple inside temperatures do not show on a Raymarine Axiom or i70
 
 Field-tested Axiom and i70 installations render the `Inside Temperature` source

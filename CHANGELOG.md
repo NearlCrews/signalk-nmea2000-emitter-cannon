@@ -5,6 +5,16 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- COG and SOG (PGN 129026) can hold the last valid course when the receiver
+  leaves it empty below 2 knots. A Garmin GMI 20 was reported to treat a missing
+  course as a lost GPS and to flash the position on a moored boat. Off by
+  default. (#60)
+- Raymarine SeaTalk Alarms (PGN 65288) has an Exclude Paths field, so GNSS
+  spoofing or jamming warnings need not show as "GPS Failure" on the display. By
+  default every GNSS notification still does. (#63)
+
 ### Changed
 
 - The configuration panel uses signalk-nearlcrews-ui 0.14.2 with React Aria

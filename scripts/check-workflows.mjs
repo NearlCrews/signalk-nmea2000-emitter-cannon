@@ -4,7 +4,6 @@ import {
 	browserInstallFailures,
 	playwrightEngines,
 	reachableScripts,
-	weeklyCronMinutes,
 	workflowJobs,
 	workflowTriggers,
 } from "./workflow-policy.mjs";
@@ -22,10 +21,8 @@ const packageJson = JSON.parse(await readFile("package.json", "utf8"));
 const { scripts } = packageJson;
 const failures = [];
 const workflow = (name) => workflows.get(`${workflowDirectory}/${name}`) ?? "";
-const SCHEDULED_ONLY =
-	"if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'";
 // The only jobs that may run the full audit: the weekly one, and the release gate.
-const DEV_AUDIT_HOMES = new Set(["workflow-security.yml:dependency-audit", "publish.yml:build"]);
+const DEV_AUDIT_HOMES = new Set(["weekly.yml:dependency-audit", "publish.yml:build"]);
 const runsDevAudit = (text) =>
 	reachableScripts(scripts, text).has("audit:full") ||
 	/\bnpm(?:@\S+)?\s+audit\b(?![^\n]*--omit=dev)/.test(text);
@@ -60,30 +57,36 @@ for (const [path, text] of workflows) {
 		failures.push(`${path} must declare concurrency with cancel-in-progress: ${cancelInProgress}.`);
 	}
 
+	// GitHub switches off a workflow with a schedule after 60 days without
+	// repository activity, and then its push and pull request runs stop too. So
+	// the schedule sits alone in weekly.yml.
+	const triggers = workflowTriggers(text);
+	const runsOnChange = triggers.has("push") || triggers.has("pull_request");
+	const isWeekly = path.endsWith("/weekly.yml");
+	if (triggers.has("schedule") !== isWeekly || (isWeekly && runsOnChange)) {
+		failures.push(`${path}: weekly.yml alone holds a schedule, and runs on nothing else.`);
+	}
+
 	// The development-tree audit fails on advisories in lint and test tools that
-	// no user installs, so it gates releases and runs on the weekly schedule,
-	// never on a push or pull request. It rides an existing scheduled workflow:
-	// a workflow of its own would add a run on main HEAD, where the plugin
-	// registry reads only the newest 20 runs.
-	const runsOnChange =
-		workflowTriggers(text).has("push") || workflowTriggers(text).has("pull_request");
+	// no user installs, so it gates releases and runs weekly, never on a push or
+	// pull request.
 	for (const [job, jobText] of workflowJobs(text)) {
-		if (!runsDevAudit(jobText)) continue;
-		if (!DEV_AUDIT_HOMES.has(`${path.split("/").at(-1)}:${job}`)) {
+		if (runsDevAudit(jobText) && !DEV_AUDIT_HOMES.has(`${path.split("/").at(-1)}:${job}`)) {
 			failures.push(`${path} job ${job} must not run the full dependency audit.`);
-		} else if (runsOnChange && !jobText.includes(SCHEDULED_ONLY)) {
-			failures.push(`${path} job ${job} must run the full dependency audit only on schedule.`);
 		}
 	}
 }
 
-const workflowSecurity = workflow("workflow-security.yml");
+const weeklyJobs = workflowJobs(workflow("weekly.yml"));
 if (
-	!workflowTriggers(workflowSecurity).has("schedule") ||
-	!runsDevAudit(workflowJobs(workflowSecurity).get("dependency-audit") ?? "")
+	!runsDevAudit(weeklyJobs.get("dependency-audit") ?? "") ||
+	!(weeklyJobs.get("workflow-security") ?? "").includes(
+		"uses: ./.github/workflows/workflow-security.yml",
+	)
 ) {
-	failures.push("workflow-security.yml must run the full dependency audit on its weekly schedule.");
+	failures.push("weekly.yml must run the full dependency audit and the workflow security checks.");
 }
+const workflowSecurity = workflow("workflow-security.yml");
 if (!reachableScripts(scripts, "npm run verify:release").has("audit:full")) {
 	failures.push("verify:release must keep running the full dependency audit.");
 }
@@ -175,24 +178,6 @@ if (
 		"plugin-ci.yml must run Node 22 and 24 everywhere but on pull requests, which run Node 22.",
 	);
 }
-// The registry reads only the newest 20 runs for the release commit, so a
-// weekly Plugin CI run lands after every other scheduled run on main HEAD.
-// CodeQL default setup (Thursday, about 07:50 UTC) is configured in repository
-// settings, so it is checked here as a fixed floor rather than read from a file.
-const CODEQL_DEFAULT_SETUP = 4 * 1440 + 7 * 60 + 52;
-const pluginCiSchedule = weeklyCronMinutes(pluginCi);
-const otherSchedules = [...workflows]
-	.filter(([path]) => !path.endsWith("/plugin-ci.yml"))
-	.flatMap(([, text]) => weeklyCronMinutes(text));
-if (
-	pluginCiSchedule.length !== 1 ||
-	!otherSchedules.every((minute) => minute < pluginCiSchedule[0]) ||
-	pluginCiSchedule[0] <= CODEQL_DEFAULT_SETUP
-) {
-	failures.push(
-		"plugin-ci.yml must run one weekly schedule after every other scheduled run, CodeQL included.",
-	);
-}
 
 const publish = workflow("publish.yml");
 for (const expected of [
@@ -208,6 +193,9 @@ for (const expected of [
 	if (!publish.includes(expected)) {
 		failures.push(`publish.yml must retain ${expected}.`);
 	}
+}
+if (/NODE_AUTH_TOKEN|NPM_TOKEN/.test(publish) || !publish.includes("id-token: write")) {
+	failures.push("publish.yml must publish through npm trusted publishing, without a stored token.");
 }
 
 for (const expected of ["actionlint@v1.7.12", "zizmor-action@"]) {

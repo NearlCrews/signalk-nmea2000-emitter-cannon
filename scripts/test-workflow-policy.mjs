@@ -6,7 +6,6 @@ import {
 	npmScriptsInvoked,
 	playwrightEngines,
 	reachableScripts,
-	weeklyCronMinutes,
 	workflowJobs,
 	workflowTriggers,
 } from "./workflow-policy.mjs";
@@ -42,15 +41,6 @@ assert.deepEqual(
 	["push", "workflow_dispatch"],
 );
 assert.deepEqual([...workflowTriggers("on: push\n")], ["push"]);
-
-assert.deepEqual(weeklyCronMinutes("  schedule:\n    - cron: '23 6 * * 1'\n"), [
-	1440 + 6 * 60 + 23,
-]);
-assert.deepEqual(weeklyCronMinutes('on:\n  schedule:\n    - cron: "17 10 * * 4"\n'), [
-	4 * 1440 + 10 * 60 + 17,
-]);
-assert.deepEqual(weeklyCronMinutes(workflow), []);
-assert.throws(() => weeklyCronMinutes("    - cron: '0 */6 * * *'\n"), /not a single weekly time/);
 
 assert.deepEqual(
 	npmScriptsInvoked(

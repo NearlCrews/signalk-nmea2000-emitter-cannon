@@ -1,12 +1,5 @@
 name: Workflow Security
 
-# The weekly schedule also carries the full dependency audit, which covers the
-# development tree. It is a weekly signal and a release gate (verify:release),
-# never a push or pull request gate: an advisory in a lint or test tool would
-# otherwise turn every unrelated change red. Keeping it here rather than in a
-# workflow of its own adds no extra run on main HEAD, where the plugin registry
-# reads only the newest 20 runs. A failed scheduled run notifies the
-# maintainer by email.
 on:
   push:
     branches: [main]
@@ -16,15 +9,17 @@ on:
     branches: [main]
     paths:
       - '.github/workflows/**'
-  schedule:
-    - cron: '23 6 * * 1'
+  # weekly.yml calls this for the weekly check.
+  workflow_call:
   workflow_dispatch:
 
 permissions:
   contents: read
 
+# A called workflow sees its caller's name in `github.workflow`, so the group is
+# spelled out: sharing the caller's group would cancel the weekly run.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: workflow-security-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -51,19 +46,3 @@ jobs:
         with:
           advanced-security: false
           online-audits: false
-
-  dependency-audit:
-    name: Full dependency audit
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: 24
-          cache: npm
-      - run: npx --yes npm@12.0.2 ci
-      - run: npx --yes npm@12.0.2 run audit

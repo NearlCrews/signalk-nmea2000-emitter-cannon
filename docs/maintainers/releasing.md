@@ -13,8 +13,15 @@ runs the complete release gate, packs one immutable tarball, transfers that
 artifact to a separate least-privilege publish job, and publishes to npm with
 sigstore provenance. The tarball records the tagged source commit as
 `gitHead`, and the publish job verifies npm reports that exact commit after
-publication. Publishing requires an `NPM_TOKEN` repository secret with publish
-access to this package.
+publication.
+
+Publishing uses npm
+[trusted publishing](https://docs.npmjs.com/trusted-publishers): npm accepts the
+workflow's own short-lived identity, so no npm token is stored. The package's
+settings on the npm website must name the repository
+`NearlCrews/signalk-nmea2000-emitter-cannon` and the workflow file `publish.yml`
+as its trusted publisher. Renaming either breaks publishing until that entry
+changes too.
 
 ## Checklist
 
@@ -117,11 +124,9 @@ After `npm run release`:
 ## Troubleshooting
 
 - **`Publish to npm` fails at the publish step with `npm error code E404 ... Not Found - PUT`.**
-  On `npm publish` an `E404` is npm's disguised authentication failure: the
-  `NPM_TOKEN` secret is invalid, expired, or lacks publish rights on this
-  package (an `npm publish` to a package that exists never legitimately 404s).
-  Set a fresh npm Automation token, or a Granular token with publish + read on
-  this package, by running `gh secret set NPM_TOKEN` and pasting the value at
-  its hidden prompt. Never put the token directly on the command line. Then use
+  On `npm publish` an `E404` is npm's disguised authentication failure (an
+  `npm publish` to a package that exists never legitimately 404s). The package's
+  trusted publisher on the npm website is missing, or does not name this
+  repository and `publish.yml`. Correct it, then use
   `gh run rerun RUN_ID --failed` to retry the failed publish job against the
   already verified artifact.

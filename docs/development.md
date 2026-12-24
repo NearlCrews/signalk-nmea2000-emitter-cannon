@@ -64,8 +64,8 @@ npm run audit          # Separate runtime and policy-aware full dependency audit
 
 The runtime audit (`npm run audit:runtime`) must report zero findings and runs
 on every push. The full audit also covers the development tree; it runs in
-`npm run verify:release` and weekly in the Workflow Security workflow, never on
-a push or pull request. Its allowlist in `scripts/audit-policy.mjs` is empty, so
+`npm run verify:release` and in the Weekly Checks workflow, never on a push or
+pull request. Its allowlist in `scripts/audit-policy.mjs` is empty, so
 it fails closed on every advisory. Add an entry there only after reviewing the
 advisory, and remove it once the chain leaves the tree.
 
@@ -178,10 +178,16 @@ tsconfig.test.json        # TypeScript config for the src/test/ suite
 .github/
 └── workflows/
     ├── ci.yml            # Gates on Node 24, the 22.22.2 floor, and Signal K Admin mounts
-    ├── plugin-ci.yml     # Official SignalK reusable plugin-ci workflow (cross-platform, weekly too)
+    ├── plugin-ci.yml     # Official SignalK reusable plugin-ci workflow (cross-platform)
     ├── publish.yml       # Auto-publish to npm on GitHub release (with provenance)
-    └── workflow-security.yml # Pinned actionlint and zizmor checks, plus the weekly full dependency audit
+    ├── weekly.yml        # The only schedule: full dependency audit and workflow security
+    └── workflow-security.yml # Pinned actionlint and zizmor checks
 ```
+
+GitHub switches off a workflow that has a `schedule` after 60 days without
+repository activity, and its push and pull request runs stop with it. So every
+schedule lives in `weekly.yml`, and `npm run ci:workflows` rejects one anywhere
+else. Turn it back on with `gh workflow enable weekly.yml`.
 
 GitHub's repository-managed CodeQL default setup scans JavaScript, TypeScript,
 and Actions. Do not add an advanced CodeQL workflow while default setup remains

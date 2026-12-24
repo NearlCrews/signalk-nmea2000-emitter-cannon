@@ -53,20 +53,6 @@ export function workflowTriggers(workflow) {
 	return new Set(topLevelChildren(workflow, "on").keys());
 }
 
-/**
- * Minutes into the UTC week (Sunday 00:00 is 0) of each weekly `cron` schedule
- * in a workflow. A schedule that is not a single weekly time throws, because
- * its place in the week cannot be compared.
- */
-export function weeklyCronMinutes(workflow) {
-	return [...workflow.matchAll(/^\s*- cron:\s*['"]([^'"]+)['"]/gm)].map(([, cron]) => {
-		const weekly = /^(\d{1,2}) (\d{1,2}) \* \* ([0-6])$/.exec(cron.trim());
-		if (weekly === null) throw new Error(`schedule "${cron}" is not a single weekly time`);
-		const [, minute, hour, day] = weekly.map(Number);
-		return day * 1440 + hour * 60 + minute;
-	});
-}
-
 /** List the npm scripts a command line or script body invokes directly. */
 export function npmScriptsInvoked(text) {
 	const names = [];

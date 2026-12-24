@@ -238,7 +238,7 @@ describe("batched delta safety", () => {
 		]);
 	});
 
-	it("processes every notification in a batch and publishes assigned ids once", async () => {
+	it("processes every notification in a batch and writes nothing back to Signal K", async () => {
 		const handleMessage = vi.fn();
 		const conversion = createNotificationsConversion(appForDeltas({ handleMessage }), plugin);
 		conversion.onOptionsLoaded?.({ enabled: true, resend: 0 });
@@ -279,11 +279,9 @@ describe("batched delta safety", () => {
 				},
 			},
 		]);
-		expect(handleMessage).toHaveBeenCalledTimes(1);
-		const assigned = handleMessage.mock.calls[0]?.[1] as {
-			updates: Array<{ values: unknown[] }>;
-		};
-		expect(assigned.updates[0]?.values).toHaveLength(2);
+		// A copy under this plugin's own $source would outlive the producer's clear
+		// and hold the merged notification in alarm.
+		expect(handleMessage).not.toHaveBeenCalled();
 	});
 
 	it("removes null notifications without retaining ghost PGNs", async () => {
@@ -471,11 +469,7 @@ describe("batched delta safety", () => {
 		});
 
 		expect(output.map((message) => message.fields.alertId)).toEqual([1, 1, 2, 2, 3, 3, 4, 4, 5, 5]);
-		expect(handleMessage).toHaveBeenCalledTimes(1);
-		const assigned = handleMessage.mock.calls[0]?.[1] as {
-			updates: Array<{ values: Array<{ value: { alertId: number } }> }>;
-		};
-		expect(assigned.updates[0]?.values.map(({ value }) => value.alertId)).toEqual([1, 2, 3, 4, 5]);
+		expect(handleMessage).not.toHaveBeenCalled();
 	});
 
 	it("evicts the least recently seen alert rather than the longest running one", async () => {
@@ -554,7 +548,6 @@ describe("batched delta safety", () => {
 			context: "vessels.self",
 			updates: [{ $source: "monitor", values: [alert(path, "First alarm")] }],
 		});
-		handleMessage.mockClear();
 
 		const output = await invoke(conversion, {
 			context: "vessels.self",
@@ -570,7 +563,7 @@ describe("batched delta safety", () => {
 		expect(output.map((message) => message.fields.alertId)).toEqual([1, 2, 2]);
 		expect(output[0]?.fields.alertState).toBe("Normal");
 		expect(output[2]?.fields.alertState).toBe("Active");
-		expect(handleMessage).toHaveBeenCalledTimes(1);
+		expect(handleMessage).not.toHaveBeenCalled();
 	});
 
 	it("cancels a terminal frame only when the same alert ID is active at batch end", async () => {

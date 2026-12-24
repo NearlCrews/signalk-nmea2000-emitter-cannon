@@ -1,4 +1,4 @@
-import type { Delta, PathValue, SourceRef, Timestamp, Update } from "@signalk/server-api";
+import type { Delta, PathValue, Update } from "@signalk/server-api";
 import {
 	N2K_BROADCAST_DST,
 	N2K_DEFAULT_PRIORITY,
@@ -7,7 +7,6 @@ import {
 } from "../constants.js";
 import { classifySourceOrigin, SOURCE_ORIGIN } from "../recommendation/busSource.js";
 import type { ConversionModule, N2KMessage, SignalKApp } from "../types/index.js";
-import { isDebugEnabled } from "../utils/debugUtils.js";
 import { isClearState, parseExcludePaths } from "../utils/notificationUtils.js";
 import { matchPathPrefix, pathMatchesPrefix } from "../utils/pathUtils.js";
 
@@ -416,15 +415,15 @@ export default function createNotificationsConversion(
 		if (alertId !== undefined) releaseAlertId(alertId, deactivations);
 	}
 
-	function resolveAlertId(
-		path: string,
-		rawAlertId: unknown,
-	): { alertId: number | undefined; publishAssignedId: boolean } {
+	// The ID stays inside this plugin and on the bus. Writing it back into the
+	// notification would republish the producer's alarm under this plugin's own
+	// $source, where the producer's clear cannot reach it.
+	function resolveAlertId(path: string, rawAlertId: unknown): number | undefined {
 		const current = ids.get(path);
 		if (isValidAlertId(rawAlertId)) {
 			const owner = alertIdToPath.get(rawAlertId);
 			if (owner === undefined || owner === path) {
-				return { alertId: rawAlertId, publishAssignedId: false };
+				return rawAlertId;
 			}
 			// Alert IDs identify one alert for this producer. Do not evict another
 			// active path when an upstream emits a duplicate ID.
@@ -433,13 +432,7 @@ export default function createNotificationsConversion(
 			);
 		}
 
-		if (current !== undefined) {
-			return {
-				alertId: current,
-				publishAssignedId: rawAlertId !== undefined,
-			};
-		}
-		return { alertId: allocateAlertId(), publishAssignedId: true };
+		return current ?? allocateAlertId();
 	}
 
 	function resetState(): void {
@@ -480,7 +473,6 @@ export default function createNotificationsConversion(
 			for (const [alertId, entry] of pgnsByAlertId) {
 				entryStatuses.set(alertId, entry.pgns[1]);
 			}
-			const assignedValues = new Map<string, PathValue>();
 			const deactivations: BatchDeactivations = {
 				entryStatuses,
 				pending: new Map<number, N2KMessage>(),
@@ -498,7 +490,7 @@ export default function createNotificationsConversion(
 
 			for (const deltaUpdate of delta.updates) {
 				if (!hasValues(deltaUpdate) || deltaUpdate.values.length === 0) continue;
-				// Skip both our one-shot alertId delta and NMEA-origin notifications.
+				// Skip our own deltas and NMEA-origin notifications.
 				// The runtime normally filters the latter before this callback, but
 				// keeping the conversion safe in isolation protects direct callers.
 				if (!sourceIsAccepted(deltaUpdate, getSourceMetadata)) continue;
@@ -506,16 +498,12 @@ export default function createNotificationsConversion(
 				for (const update of deltaUpdate.values) {
 					if (!update || typeof update.path !== "string") continue;
 					if (!pathIsAccepted(update.path)) continue;
-					if (!valueIsAccepted(update.value)) {
-						assignedValues.delete(update.path);
-						continue;
-					}
+					if (!valueIsAccepted(update.value)) continue;
 					sawSafeValue = true;
 
 					// Signal K uses value:null to remove a notification. Clear by path
 					// because a removal delta carries no alertId payload.
 					if (update.value === null) {
-						assignedValues.delete(update.path);
 						releasePath(update.path, deactivations);
 						continue;
 					}
@@ -523,7 +511,6 @@ export default function createNotificationsConversion(
 					const value = update.value;
 
 					if (isClearState(value.state)) {
-						assignedValues.delete(update.path);
 						// The path binding is authoritative. A mismatched upstream alertId
 						// must never clear another path that owns that ID.
 						releasePath(update.path, deactivations);
@@ -540,13 +527,11 @@ export default function createNotificationsConversion(
 						);
 					}
 
-					const resolved = resolveAlertId(update.path, value.alertId);
-					const alertId = resolved.alertId;
+					const alertId = resolveAlertId(update.path, value.alertId);
 					if (alertId === undefined) {
 						app.error(
 							`Notifications: alertId pool exhausted (${MAX_ALERT_ID} active); dropping ${update.path}`,
 						);
-						assignedValues.delete(update.path);
 						continue;
 					}
 
@@ -562,46 +547,7 @@ export default function createNotificationsConversion(
 						const oldestId = oldestPath === undefined ? undefined : ids.get(oldestPath);
 						if (oldestId !== undefined) releaseAlertId(oldestId, deactivations);
 					}
-
-					const pendingAssignment = assignedValues.has(update.path);
-					const incomingCarriesResolvedId =
-						isValidAlertId(value.alertId) && value.alertId === alertId;
-					if (resolved.publishAssignedId || (pendingAssignment && !incomingCarriesResolvedId)) {
-						assignedValues.delete(update.path);
-						assignedValues.set(update.path, {
-							path: update.path,
-							value: {
-								...value,
-								alertType: type,
-								alertCategory: category,
-								alertSystem,
-								alertId,
-							},
-						});
-					} else {
-						assignedValues.delete(update.path);
-					}
 				}
-			}
-
-			// Publish all newly assigned ids in one delta so a batched input does
-			// not recursively generate one Signal K update per value.
-			if (assignedValues.size > 0) {
-				const modifiedDelta: Partial<Delta> = {
-					...(delta.context !== undefined && { context: delta.context }),
-					updates: [
-						{
-							source: { label: plugin.id, type: "plugin" },
-							$source: plugin.id as SourceRef,
-							timestamp: new Date().toISOString() as Timestamp,
-							values: [...assignedValues.values()],
-						},
-					],
-				};
-				if (isDebugEnabled(app)) {
-					app.debug(`New delta with alertIds: ${JSON.stringify(modifiedDelta)}`);
-				}
-				app.handleMessage(plugin.id, modifiedDelta);
 			}
 
 			if (!sawSafeValue) return EMPTY_EMIT;

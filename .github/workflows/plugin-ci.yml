@@ -36,7 +36,10 @@ jobs:
       build-command: npm run build
       test-command: npm test
       # Pinned rather than inherited: the reusable workflow's defaults can move,
-      # and this matrix is the one engines.node advertises.
-      node-versions: '["22", "24"]'
+      # and this matrix is the one engines.node advertises. A pull request runs
+      # Node 22 alone, which halves its wait for macOS runners. The registry
+      # credits the run on the published commit, a push to main, so every run
+      # it can read keeps the full matrix.
+      node-versions: ${{ github.event_name == 'pull_request' && '["22"]' || '["22", "24"]' }}
       # format-check-command stays unset: ci.yml already enforces formatting on
       # Linux, and setting it here would report a CRLF false positive on Windows.

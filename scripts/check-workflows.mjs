@@ -164,6 +164,17 @@ if (!pluginCi.includes("SignalK/signalk-server/.github/workflows/plugin-ci.yml@"
 if (/^ {4}tags:/m.test(pluginCi) || pluginCi.includes("enable-signalk-integration: true")) {
 	failures.push("plugin-ci.yml must not trigger on tags or enable the reusable integration job.");
 }
+// Only a pull request may run less than the matrix engines.node advertises: the
+// registry publishes the per-platform results of the run on the release commit.
+if (
+	!pluginCi.includes(
+		`node-versions: \${{ github.event_name == 'pull_request' && '["22"]' || '["22", "24"]' }}`,
+	)
+) {
+	failures.push(
+		"plugin-ci.yml must run Node 22 and 24 everywhere but on pull requests, which run Node 22.",
+	);
+}
 // The registry reads only the newest 20 runs for the release commit, so a
 // weekly Plugin CI run lands after every other scheduled run on main HEAD.
 // CodeQL default setup (Thursday, about 07:50 UTC) is configured in repository

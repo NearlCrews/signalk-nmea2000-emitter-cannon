@@ -8,6 +8,7 @@ import {
 	StatusIndicator,
 	Text,
 	TextInput,
+	VisuallyHidden,
 } from "signalk-nearlcrews-ui";
 import type { StatusSnapshot } from "../../api/types.js";
 import { CONVERSION_STYLES as C } from "../conversionStyles";
@@ -81,9 +82,9 @@ export default function PanelToolbar(props: Props): React.ReactElement {
 						props.onClearSearch();
 						props.searchRef.current?.focus();
 					}}
-					aria-label="Clear search"
 				>
 					Clear
+					<VisuallyHidden> search</VisuallyHidden>
 				</Button>
 			) : null}
 			{/* The condensed status chip: enabled over total and the readiness

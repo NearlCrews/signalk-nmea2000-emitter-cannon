@@ -1,5 +1,6 @@
 import type * as React from "react";
 import { Fragment, useId, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import {
 	Button,
 	Cluster,
@@ -467,13 +468,15 @@ export default function MappingTable<T>(props: Props<T>): React.ReactElement {
 	const [confirmId, setConfirmId] = useState<string | null>(null);
 
 	const removeRow = (i: number): void => {
-		setRowIds((current) => ({ ids: ids.filter((_, j) => j !== i), nextId: current.nextId }));
-		setConfirmId(null);
-		props.onChange(props.rows.filter((_, j) => j !== i));
+		flushSync(() => {
+			setRowIds((current) => ({ ids: ids.filter((_, j) => j !== i), nextId: current.nextId }));
+			setConfirmId(null);
+			props.onChange(props.rows.filter((_, j) => j !== i));
+		});
 		// The Remove button that opened the confirmation leaves with its row, so
 		// focus would otherwise fall to the body. Add row is the nearest stable
 		// control in the same table.
-		requestAnimationFrame(() => addRowRef.current?.focus());
+		addRowRef.current?.focus();
 	};
 	const addRow = (): void => {
 		setRowIds((current) => ({
@@ -555,13 +558,12 @@ export default function MappingTable<T>(props: Props<T>): React.ReactElement {
 											);
 										})}
 										<TableCell style={C.mappingActionCell}>
-											<Button
-												size="compact"
-												variant="danger"
-												onClick={() => setConfirmId(rowId)}
-												aria-label={`Remove row ${rowNumber} from ${props.title}`}
-											>
+											<Button size="compact" variant="danger" onClick={() => setConfirmId(rowId)}>
 												Remove
+												<VisuallyHidden>
+													{" "}
+													row {rowNumber} from {props.title}
+												</VisuallyHidden>
 											</Button>
 										</TableCell>
 									</tr>
@@ -591,8 +593,9 @@ export default function MappingTable<T>(props: Props<T>): React.ReactElement {
 				</Text>
 			) : null}
 			<Cluster>
-				<Button ref={addRowRef} onClick={addRow} aria-label={`Add row to ${props.title}`}>
-					+ Add row
+				<Button ref={addRowRef} onClick={addRow}>
+					<span aria-hidden="true">+ </span>Add row
+					<VisuallyHidden> to {props.title}</VisuallyHidden>
 				</Button>
 			</Cluster>
 		</Stack>

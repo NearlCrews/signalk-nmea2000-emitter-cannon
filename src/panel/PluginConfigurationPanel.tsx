@@ -1,5 +1,6 @@
 import type * as React from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import {
 	Badge,
 	Banner,
@@ -13,6 +14,7 @@ import {
 	StatusIndicator,
 	Text,
 	usePanelAnnouncer,
+	useResetDrafts,
 	useUnsavedChangesGuard,
 } from "signalk-nearlcrews-ui";
 import { SaveActionBar, Tab, TabList, TabPanel, Tabs } from "signalk-nearlcrews-ui/composites";
@@ -59,7 +61,7 @@ function ConfigIssueList({
 	metaByKey: Map<string, ConversionMetadata>;
 }): React.ReactElement {
 	return (
-		<ul style={C.bulletList}>
+		<ul>
 			{issues.slice(0, 5).map((issue) => (
 				<li
 					key={`${issue.conversionKey}:${issue.collection ?? "fixed"}:${issue.field}:${issue.rowIndex ?? "all"}:${issue.message}`}
@@ -138,6 +140,7 @@ function PanelBody({
 	// The shell's own announcer, so state changes are spoken through the two
 	// regions it mounted with the panel rather than through regions of ours.
 	const announce = usePanelAnnouncer();
+	const resetDrafts = useResetDrafts();
 	// The toolbar search box: the panel's first control, and so the focus
 	// destination for a banner whose action takes the banner, and the button
 	// the user pressed, out of the tree.
@@ -272,24 +275,22 @@ function PanelBody({
 		(issue: ConfigIssue): void => {
 			const m = metaByKey.get(issue.conversionKey);
 			if (!m) return;
-			revealConversion(m);
-			// Scroll after React commits the tab/section/row state above. A double
-			// rAF lets the newly mounted row body land in the DOM first.
-			requestAnimationFrame(() => {
-				requestAnimationFrame(() => {
-					const conversionRow = document.getElementById(conversionRowId(m.key));
-					const mappingRow = conversionRow ? configIssueRow(conversionRow, issue) : undefined;
-					const target =
-						(conversionRow ? configIssueControl(conversionRow, issue) : undefined) ??
-						mappingRow?.querySelector<HTMLElement>("button") ??
-						document.getElementById(conversionRowToggleId(m.key));
-					const reveal = mappingRow ?? conversionRow;
-					// The scroll above places the row clear of the sticky toolbar, so
-					// focus must not scroll again and undo that placement.
-					if (reveal) revealElement(reveal, { block: "center" });
-					target?.focus({ preventScroll: true });
-				});
+			// Flush the tab/section/row state synchronously so the newly mounted
+			// row body is in the DOM before scrolling and focusing it.
+			flushSync(() => {
+				revealConversion(m);
 			});
+			const conversionRow = document.getElementById(conversionRowId(m.key));
+			const mappingRow = conversionRow ? configIssueRow(conversionRow, issue) : undefined;
+			const target =
+				(conversionRow ? configIssueControl(conversionRow, issue) : undefined) ??
+				mappingRow?.querySelector<HTMLElement>("button") ??
+				document.getElementById(conversionRowToggleId(m.key));
+			const reveal = mappingRow ?? conversionRow;
+			// The scroll above places the row clear of the sticky toolbar, so
+			// focus must not scroll again and undo that placement.
+			if (reveal) revealElement(reveal, { block: "center" });
+			target?.focus({ preventScroll: true });
 		},
 		[metaByKey, revealConversion],
 	);
@@ -339,14 +340,12 @@ function PanelBody({
 		if (!first) return;
 		const m = metaByKey.get(stripSubIndex(first.key));
 		if (!m) return;
-		revealConversion(m);
-		requestAnimationFrame(() => {
-			requestAnimationFrame(() => {
-				const row = document.getElementById(conversionRowId(m.key));
-				if (row) revealElement(row, { block: "center" });
-				document.getElementById(conversionRowToggleId(m.key))?.focus({ preventScroll: true });
-			});
+		flushSync(() => {
+			revealConversion(m);
 		});
+		const row = document.getElementById(conversionRowId(m.key));
+		if (row) revealElement(row, { block: "center" });
+		document.getElementById(conversionRowToggleId(m.key))?.focus({ preventScroll: true });
 	}, [status, metaByKey, revealConversion]);
 
 	// When searching, flatten matches across every category, grouped by category
@@ -593,7 +592,7 @@ function PanelBody({
 							{/* Mounted whether or not a search is running, so a screen reader
 							    observes the count changing rather than the region appearing
 							    with its first count. An empty one takes no space. */}
-							<StatusIndicator live="polite">
+							<StatusIndicator live="polite" settleMs={300}>
 								{searchResult
 									? `${formatCount(searchResult.matchCount, "match", "matches")} across all categories`
 									: null}
@@ -661,13 +660,15 @@ function PanelBody({
 				</Stack>
 			</div>
 			<SaveActionBar
-				data-panel-action-bar=""
 				dirty={dirty}
 				unconfigured={unconfigured}
 				invalidMessage={invalidMessage}
 				saveRequestedAt={saveRequestedAt}
 				onSave={handleSave}
-				onDiscard={() => dispatch({ type: "discard", config: requestedState })}
+				onDiscard={() => {
+					dispatch({ type: "discard", config: requestedState });
+					resetDrafts();
+				}}
 			/>
 			{wizardOpen ? (
 				<FirstRunWizard

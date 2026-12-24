@@ -237,7 +237,7 @@ export function useConfig(initial: unknown): {
 	// returns a new object on change, so identity is a sound stand-in for
 	// the previous JSON.stringify deep compare without the O(N) cost.
 	const [requestedState, setRequestedState] = useState<Config>(incoming);
-	const [unconfigured, setUnconfigured] = useState(() => initial == null);
+	const [unconfigured, setUnconfigured] = useState(() => initial === undefined);
 	const markSaveRequested = useCallback(() => {
 		setRequestedState(state);
 		// The host callback is void, so this is an optimistic local baseline,
@@ -261,7 +261,7 @@ export function useConfig(initial: unknown): {
 	useEffect(() => {
 		if (incoming === reconciledIncoming.current) return;
 		reconciledIncoming.current = incoming;
-		if (initial != null) setUnconfigured(false);
+		if (initial !== undefined) setUnconfigured(false);
 		// `incoming` is a fresh object each time `initial` changes, so identity
 		// cannot stand in for "did anything actually change"; the deep compare
 		// runs here only on a genuine prop change, not per keystroke.

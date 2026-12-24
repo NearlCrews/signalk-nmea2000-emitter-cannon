@@ -1,13 +1,6 @@
 import type * as React from "react";
 import { useEffect, useMemo, useState } from "react";
-import {
-	Button,
-	Cluster,
-	formatCount,
-	LiveRegion,
-	Stack,
-	StatusIndicator,
-} from "signalk-nearlcrews-ui";
+import { Button, Cluster, formatCount, Stack, StatusIndicator } from "signalk-nearlcrews-ui";
 import type { ConversionMetadata } from "../../api/types.js";
 import { type PresetTag, PresetTags } from "../../config/enums";
 
@@ -78,12 +71,12 @@ export default function PresetChips({ onApply, meta }: Props): React.ReactElemen
 					</Button>
 				))}
 			</Cluster>
-			{/* The announcer is always mounted, so a content change is heard; the
-			    visible confirmation beside it is not live, so the result is spoken
-			    once. The apply counter keys the announcement, so re-applying the
-			    same preset repeats it. */}
-			<LiveRegion announceKey={announce.seq} message={announce.text} />
-			{announce.text ? <StatusIndicator tone="success">{announce.text}</StatusIndicator> : null}
+			{/* Always mounted so a content change is observed; an empty announcing
+			    indicator occupies no space. The apply counter keys the announcement,
+			    so re-applying the same preset repeats it. */}
+			<StatusIndicator live="polite" announceKey={announce.seq} tone="success">
+				{announce.text || null}
+			</StatusIndicator>
 		</Stack>
 	);
 }

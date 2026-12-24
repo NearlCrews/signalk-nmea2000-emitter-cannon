@@ -2,7 +2,6 @@ import type * as React from "react";
 import { Button, Card, Cluster, Code, Stack, Text } from "signalk-nearlcrews-ui";
 import type { ConversionMetadata } from "../../../api/types.js";
 import type { AdvisorAction, Recommendation, ReviewResult } from "../../../recommendation/types.js";
-import { CONVERSION_STYLES as C } from "../../conversionStyles";
 
 interface Props {
 	result: ReviewResult;
@@ -70,7 +69,7 @@ export default function ReviewResultView({
 					tone="success"
 					header={<Text as="strong">Auto-applied ({result.autoApplied.length})</Text>}
 				>
-					<ul style={C.bulletList}>
+					<ul>
 						{result.autoApplied.map((r) => (
 							<li key={r.optionKey}>
 								Enabled <ConversionLabel optionKey={r.optionKey} metaByKey={metaByKey} />

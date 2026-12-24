@@ -91,16 +91,10 @@ export const CONVERSION_STYLES = {
 		borderLeftStyle: "solid",
 	},
 	railDisabled: { borderLeftColor: "transparent" },
-	// The disclosure trigger. It is a text-styled native button rather than the
-	// library Button because the row is a list line, not a control: the Button
-	// centers its content and pads it as an action, while this must read left
-	// to right with the title and yield space to the recency column. The
-	// library's useDisclosure hook supplies the ARIA wiring and focus handoff
-	// for exactly this case; the browser's own focus ring marks focus.
+	// The disclosure trigger uses Button variant="text" so it keeps the shared
+	// control height, focus ring, and interaction states while reading left to
+	// right with the title and yielding space to the recency column.
 	toggle: {
-		display: "flex",
-		alignItems: "center",
-		gap: "var(--snui-space-2)",
 		flex: 1,
 		// A floor, not 0. The title still ellipsizes inside it, but the toggle can
 		// never be squeezed to zero width by a long recency string at 320px, which
@@ -109,14 +103,6 @@ export const CONVERSION_STYLES = {
 		// floor the non-shrinking PGN run consumed the floor and the name collapsed
 		// to one or two characters while the recency column kept most of the row.
 		minWidth: "clamp(96px, 55%, 240px)",
-		minHeight: "var(--snui-control-min-height)",
-		padding: 0,
-		background: "transparent",
-		border: "none",
-		color: "inherit",
-		cursor: "pointer",
-		font: "inherit",
-		textAlign: "start",
 	},
 	caret: {
 		color: "var(--snui-color-text-muted)",
@@ -186,8 +172,4 @@ export const CONVERSION_STYLES = {
 	},
 	// A mapping row sits under its parent conversion, so it indents one step.
 	childRow: { paddingInlineStart: "var(--snui-space-6)" },
-	// The library's foundation reset zeroes list margins but not the user
-	// agent's inset, so every bulleted list the panel renders takes this one
-	// value rather than a mix of token and user-agent indents.
-	bulletList: { margin: 0, paddingInlineStart: "var(--snui-space-5)" },
 } satisfies Record<string, CSSProperties>;

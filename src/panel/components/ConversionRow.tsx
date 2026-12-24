@@ -1,6 +1,6 @@
 import type * as React from "react";
 import { Fragment, memo, useCallback } from "react";
-import { Badge, Checkbox, StatusIndicator, Text } from "signalk-nearlcrews-ui";
+import { Badge, Button, Checkbox, StatusIndicator, Text } from "signalk-nearlcrews-ui";
 import { useDisclosure } from "signalk-nearlcrews-ui/composites";
 import { pgnSummaryFor } from "../../api/pgnSummaries.js";
 import type { ConversionMetadata, PerConversionStatus } from "../../api/types.js";
@@ -132,12 +132,12 @@ function ConversionRow(props: Props): React.ReactElement {
 					checked={cfg.enabled}
 					onChange={onCheckboxChange}
 				/>
-				<button {...triggerProps} type="button" style={C.toggle}>
+				<Button {...triggerProps} variant="text" style={C.toggle}>
 					<span style={C.caret} aria-hidden="true">
 						{props.expanded ? "▾" : "▸"}
 					</span>
 					{renderTitle(props.meta.title)}
-				</button>
+				</Button>
 				<span style={C.trailing}>
 					{props.meta.legacy ? <Badge>Legacy</Badge> : null}
 					{props.status?.lastErrorMessage ? (

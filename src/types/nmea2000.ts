@@ -7,14 +7,7 @@ export interface N2KMessage {
 }
 
 export type N2KFieldValue =
-	| string
-	| number
-	| boolean
-	| null
-	| undefined
-	| Buffer
-	| N2KFieldValue[]
-	| N2KFieldObject;
+	string | number | boolean | null | undefined | Buffer | N2KFieldValue[] | N2KFieldObject;
 
 interface N2KFieldObject {
 	[key: string]: N2KFieldValue;

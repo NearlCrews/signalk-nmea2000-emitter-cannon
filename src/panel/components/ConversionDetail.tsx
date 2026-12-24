@@ -26,7 +26,6 @@ import type { ConversionConfig } from "../../config/schema.js";
 import type { ConfigIssue } from "../../config/validation.js";
 import { pathToPropName } from "../../utils/pathUtils.js";
 import { ConfigIssueContext, type RenderedConfigIssue } from "../configIssues";
-import { CONVERSION_STYLES as C } from "../conversionStyles";
 import { conversionHealth } from "../rowStatus.js";
 import ExtrasEditor from "./ExtrasEditor";
 import SourceField from "./SourceField";
@@ -288,7 +287,7 @@ export default function ConversionDetail(props: Props): React.ReactElement {
 				<LiveRegion live="polite" message={statusMessage} />
 				{props.validationIssues.length > 0 ? (
 					<Banner title="Configuration issue" tone={hasValidationError ? "danger" : "warning"}>
-						<ul style={C.bulletList}>
+						<ul>
 							{renderedIssues.map(({ issue, messageId }) => (
 								<li
 									id={messageId}

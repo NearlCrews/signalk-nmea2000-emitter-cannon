@@ -3,6 +3,7 @@ import { createServer } from "node:http";
 import AxeBuilder from "@axe-core/playwright";
 import { chromium, devices, webkit } from "@playwright/test";
 import { build } from "esbuild";
+import { PANEL_LABEL_DEFAULTS } from "signalk-nearlcrews-ui";
 import { chromiumLaunchOptions } from "./chromium-launch.mjs";
 import { sharedUiRootSelector } from "./shared-ui-version.mjs";
 
@@ -288,22 +289,13 @@ const hostSource = `
 import React from "react";
 import * as ReactDOM from "react-dom";
 import { createRoot } from "react-dom/client";
+import { createHostShareScope, loadPanelRemote } from "signalk-nearlcrews-ui/host-harness";
 
-const container = globalThis.signalk_nmea2000_emitter_cannon;
-if (!container) throw new Error("Module Federation container was not loaded");
-const shareEntry = (module, version) => ({
-  [version]: {
-    get: () => Promise.resolve(() => module),
-    loaded: true,
-    from: "panel-browser-check",
-    eager: true,
-    shareConfig: { singleton: true, requiredVersion: "^19.2.0" },
-  },
+const container = await loadPanelRemote({
+  packageName: "signalk-nmea2000-emitter-cannon",
+  url: ${JSON.stringify(`${pluginPrefix}remoteEntry.js`)},
 });
-await container.init({
-  react: shareEntry(React, React.version),
-  "react-dom": shareEntry(ReactDOM, ReactDOM.version),
-});
+await container.init(createHostShareScope(React, ReactDOM));
 const factory = await container.get("./PluginConfigurationPanel");
 const Panel = factory().default;
 createRoot(document.getElementById("root")).render(
@@ -782,9 +774,9 @@ try {
 	}
 	await engineInput.fill("port");
 	await page.getByRole("button", { name: "Save", exact: true }).click();
-	await page.getByText("Save sent to the server", { exact: true }).waitFor();
+	await page.getByText(PANEL_LABEL_DEFAULTS.saveActionBar.saved, { exact: true }).waitFor();
 	await page.waitForFunction(() => {
-		const status = document.querySelector('[data-panel-action-bar] [tabindex="-1"]');
+		const status = document.querySelector("[data-snui-action-bar-status]");
 		return status !== null && document.activeElement === status;
 	});
 	const saveResult = await page.evaluate(() => ({

@@ -898,6 +898,7 @@ try {
 				});
 				await screenshotPage.locator(sharedUiRootSelector).waitFor();
 				await prepare(screenshotPage);
+				await screenshotPage.mouse.move(0, 0);
 				await screenshotPage.evaluate(
 					() =>
 						new Promise((resolve) =>
@@ -918,13 +919,13 @@ try {
 		await capture("config-panel.png", { width: 1280, height: 800 });
 		await capture(
 			"environment-conversions.png",
-			{ width: 1393, height: 1235 },
+			{ width: 1280, height: 800 },
 			async (screenshotPage) => {
 				await screenshotPage.getByRole("tab", { name: /Environment/ }).click();
 				await screenshotPage.locator("#skn-row-TEMPERATURE2_SEA").visible().waitFor();
 			},
 		);
-		await capture("config-advisor.png", { width: 1405, height: 1510 }, async (screenshotPage) => {
+		await capture("config-advisor.png", { width: 1280, height: 800 }, async (screenshotPage) => {
 			await screenshotPage.getByRole("button", { name: "Config Advisor" }).click();
 			await screenshotPage.getByRole("button", { name: "Review now" }).waitFor();
 		});

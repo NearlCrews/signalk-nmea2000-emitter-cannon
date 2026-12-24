@@ -31,7 +31,10 @@ jobs:
           node-version: 24
           cache: npm
       - run: npx --yes npm@12.0.2 ci
+      # Normally under two minutes. Some runners get an Ubuntu mirror so slow that this has taken over
+      # twenty, so stop early: a rerun gets another machine.
       - run: npx playwright install --with-deps chromium webkit
+        timeout-minutes: 5
       - run: npx --yes npm@12.0.2 run verify:browser
       - run: npx --yes npm@12.0.2 run package:check
       - run: npx --yes npm@12.0.2 run audit:runtime
@@ -73,6 +76,7 @@ jobs:
           cache: npm
       - run: npx --yes npm@12.0.2 ci
       - run: npx playwright install --with-deps chromium
+        timeout-minutes: 5
       - run: npx --yes npm@12.0.2 run build
       - run: npx --yes npm@12.0.2 run pack:release
       - name: Install the packed plugin in Signal K ${{ matrix.signalk-server }}

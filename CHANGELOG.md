@@ -15,10 +15,33 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   spoofing or jamming warnings need not show as "GPS Failure" on the display. By
   default every GNSS notification still does. (#63)
 
+- The plugin describes its panel routes to the server, so they appear in the
+  Signal K API documentation.
+
 ### Changed
 
 - The configuration panel uses signalk-nearlcrews-ui 0.14.2 with React Aria
   3.53.1 and React Aria Components 1.22.1.
+- Notifications (PGNs 126983 and 126985) no longer write the alert ID they
+  assign, or the alert type, category, and system, back into the Signal K
+  notification. The IDs on the NMEA 2000 network are unchanged.
+- Releases publish through npm trusted publishing, so the repository no longer
+  stores an npm token.
+- Every scheduled check runs from one workflow. GitHub switches off a scheduled
+  workflow after 60 quiet days, which would also have stopped its push and pull
+  request runs.
+- ESLint, typescript-eslint, markdownlint, and Vite move to releases without
+  open security advisories. All of them are development tools.
+- webpack is held at 5.113 until a `signalk-nearlcrews-ui` release reads bundles
+  built with 5.114.
+
+### Fixed
+
+- An alarm converted to NMEA 2000 no longer stays active in Signal K after its
+  source clears it. The plugin had published its own copy of the notification to
+  carry the assigned alert ID, and nothing ever cleared that copy.
+- The log line for a PGN that could not be sent names the PGN instead of
+  printing its whole content, which can include the vessel's position.
 
 <a id="v1120"></a>
 

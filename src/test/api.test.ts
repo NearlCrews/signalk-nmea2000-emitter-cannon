@@ -947,3 +947,31 @@ describe("API router", () => {
 		expect(calls).toEqual([[decision]]);
 	});
 });
+
+describe("OpenAPI description", () => {
+	it("describes exactly the routes the router mounts", () => {
+		const app = { on: vi.fn(), debug: vi.fn(), error: vi.fn() } as unknown as SignalKApp;
+		const mounted: string[] = [];
+		const record =
+			(method: string) =>
+			(path: string): void => {
+				mounted.push(`${method} ${path}`);
+			};
+		createApiRouter(
+			app,
+			() => null,
+			() => [],
+			() => null,
+		)({ get: record("get"), post: record("post") } as unknown as PluginRouter);
+
+		const document = createPlugin(app).getOpenApi?.() as {
+			servers: { url: string }[];
+			paths: Record<string, Record<string, unknown>>;
+		};
+		const described = Object.entries(document.paths).flatMap(([path, methods]) =>
+			Object.keys(methods).map((method) => `${method} ${path}`),
+		);
+		expect(described.sort()).toEqual(mounted.sort());
+		expect(document.servers).toEqual([{ url: "/plugins/signalk-nmea2000-emitter-cannon" }]);
+	});
+});

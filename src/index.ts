@@ -3,6 +3,7 @@ import { buildLiveInventory } from "./advisor/inventory.js";
 import { fetchHistoricPaths, QuestDBClient } from "./advisor/questdb.js";
 import { AdvisorScheduler } from "./advisor/schedule.js";
 import { buildConversionMetadata } from "./api/conversion-metadata.js";
+import { OPEN_API_DOCUMENT } from "./api/openapi.js";
 import { createApiRouter } from "./api/router.js";
 import type { ConversionMetadata } from "./api/types.js";
 import { migrateLegacyConfig } from "./config/migrate.js";
@@ -260,6 +261,7 @@ export default function createPlugin(app: SignalKApp): SignalKPlugin {
 		getMetadata,
 		() => advisor,
 	);
+	plugin.getOpenApi = () => OPEN_API_DOCUMENT;
 
 	function startManager(options: unknown): void {
 		// Tear down only plugin-owned runtime state. The host-owned delta input

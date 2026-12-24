@@ -1459,7 +1459,7 @@ export class PluginManager {
 				} catch (err) {
 					this.throttledError(
 						this.processBucketKey(optionKey),
-						`Error writing PGN ${JSON.stringify(pgn)}: ${errMessage(err)}`,
+						`Error writing PGN ${pgn.pgn}: ${errMessage(err)}`,
 					);
 				}
 			}

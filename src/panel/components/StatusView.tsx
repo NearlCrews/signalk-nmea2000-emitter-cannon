@@ -76,7 +76,9 @@ function LoadedStatus({
 		})),
 	]);
 	const outputState = outputStateFor(status);
-	const running = outputState === "waiting" || outputState === "ready";
+	const running = status.pluginRunning;
+	const out = status.output;
+	const preview = out?.preview;
 
 	return (
 		<Stack gap={4}>
@@ -91,8 +93,36 @@ function LoadedStatus({
 					tone={OUTPUT_STATE_TONES[outputState]}
 				/>
 				<Metric label="Enabled" value={`${status.enabledCount} / ${status.totalConversions}`} />
-				<Metric label="Total emits" value={totalEmits} />
+				<Metric label="Accepted" value={totalEmits} />
 			</MetricGrid>
+			{out ? (
+				<>
+					<MetricGrid>
+						<Metric label="Attempted" value={out.attempted} />
+						<Metric label="Rejected" value={out.rejected} />
+						<Metric label="Failed" value={out.failed} />
+						<Metric label="Previewed" value={out.previewed} />
+						<Metric
+							label={out.dryRun ? "Preview PGNs/s" : "Accepted PGNs/s"}
+							value={out.messagesPerSecond.toFixed(1)}
+						/>
+						<Metric label="Estimated bus share" value={`${out.estimatedBusPercent.toFixed(2)}%`} />
+					</MetricGrid>
+					<Text as="p" tone="muted">
+						Last 10 seconds of plugin traffic, estimated at 250 kbit/s. A Signal K listener can
+						accept a message without delivering it to the bus.
+					</Text>
+					{out.dryRun ? (
+						<StatusIndicator tone="warning">Dry run active. No PGNs are sent.</StatusIndicator>
+					) : null}
+					{preview ? (
+						<Text as="p">
+							Latest preview at {new Date(preview.at).toISOString()} · PGN {preview.pgn} · Priority{" "}
+							{preview.prio} · Destination {preview.dst} · {preview.fields.join(", ")}
+						</Text>
+					) : null}
+				</>
+			) : null}
 			{errorCount > 0 ? (
 				<Cluster>
 					<ErrorBadgeButton count={errorCount} onClick={onErrorClick} />
@@ -126,7 +156,8 @@ function LoadedStatus({
 								const recency =
 									row.emitCount > 0 ? formatRelativeAge(row.lastEmitMs) : "no recent output";
 								const health = conversionHealth(row);
-								const waitingForBus = !status.nmea2000Ready && (row.inputCount ?? 0) > 0;
+								const waitingForBus =
+									!out?.dryRun && !status.nmea2000Ready && (row.inputCount ?? 0) > 0;
 								return (
 									<tr key={row.key}>
 										<TableHeaderCell scope="row">
@@ -153,6 +184,26 @@ function LoadedStatus({
 											{row.emitCount > 0 ? recency : <Text tone="muted">{recency}</Text>}
 										</TableCell>
 										<TableCell>
+											{row.conflictingPaths?.length ? (
+												<StatusIndicator tone="warning">
+													Multiple publishers on {row.conflictingPaths.join(", ")}. Select a source.
+												</StatusIndicator>
+											) : null}
+											{row.publishers ? (
+												<details>
+													<summary>Input sources</summary>
+													{Object.entries(row.publishers).map(([path, source]) => (
+														<div key={path}>
+															{path} · {source} ·{" "}
+															{row.inputPathTimestamps?.[path] != null
+																? `${new Date(row.inputPathTimestamps[path]).toISOString()} · `
+																: ""}
+															{formatRelativeAge(row.inputPathLastSeenMs?.[path])}
+															{row.staleInputPaths?.includes(path) ? " (stale)" : ""}
+														</div>
+													))}
+												</details>
+											) : null}
 											{row.lastErrorMessage ? (
 												<StatusIndicator tone="danger">
 													{row.lastErrorMessage}
@@ -166,7 +217,11 @@ function LoadedStatus({
 														health.state === "emitting" && !waitingForBus ? "success" : "warning"
 													}
 												>
-													{waitingForBus ? "Waiting for NMEA 2000 output" : health.label}
+													{out?.dryRun
+														? "Preview only"
+														: waitingForBus
+															? "Waiting for NMEA 2000 output"
+															: health.label}
 												</StatusIndicator>
 											)}
 										</TableCell>

@@ -1,5 +1,5 @@
 import type * as React from "react";
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import {
 	Badge,
 	Banner,
@@ -11,19 +11,23 @@ import {
 	FieldGroup,
 	formatCount,
 	formatRelativeAge,
+	LabeledField,
 	LiveRegion,
 	NumberField,
 	Section,
+	Select,
 	Stack,
 	StatusIndicator,
 	type StatusTone,
 	Text,
 } from "signalk-nearlcrews-ui";
 import { pgnSummaryFor } from "../../api/pgnSummaries.js";
+import { RECEIVER_PROFILES, receiverGuidance } from "../../api/receiverProfiles.js";
 import type { ConversionMetadata, PerConversionStatus, VendorSupport } from "../../api/types.js";
 import { VENDOR_IDS, type VendorId } from "../../config/enums.js";
 import type { ConversionConfig } from "../../config/schema.js";
 import type { ConfigIssue } from "../../config/validation.js";
+import { MAX_RESEND_SECONDS } from "../../constants.js";
 import { pathToPropName } from "../../utils/pathUtils.js";
 import { ConfigIssueContext, type RenderedConfigIssue } from "../configIssues";
 import { conversionHealth } from "../rowStatus.js";
@@ -38,12 +42,95 @@ const VENDOR_LABELS: Record<VendorId, string> = {
 	raymarine: "Raymarine",
 	bandg: "B&G",
 	furuno: "Furuno",
+	simrad: "Simrad",
+	lowrance: "Lowrance",
+	humminbird: "Humminbird",
+	maretron: "Maretron",
 };
 const VENDOR_SUPPORT: Record<VendorSupport, { tone: StatusTone; label: string }> = {
 	listed: { tone: "success", label: "listed" },
 	limited: { tone: "warning", label: "limited" },
 	"not-listed": { tone: "neutral", label: "not listed" },
 };
+
+function ReceiverSupport({ meta }: { meta: ConversionMetadata }): React.ReactElement | null {
+	const [modelName, setModelName] = useState("");
+	const compatibility = meta.compatibility;
+	const vendorSupport = VENDOR_IDS.flatMap((vendor) => {
+		const support = compatibility?.vendors[vendor];
+		return support === undefined ? [] : [{ vendor, support }];
+	});
+
+	if (vendorSupport.length === 0) return null;
+	const profile = RECEIVER_PROFILES.find(({ model }) => model === modelName);
+	return (
+		<Stack gap={2}>
+			<LabeledField
+				label="Receiver model"
+				description="Manuals only. Field display and hardware compatibility are unverified. This lookup does not change settings."
+			>
+				<Select value={modelName} onChange={(event) => setModelName(event.target.value)}>
+					<option value="">Compare receive lists</option>
+					{RECEIVER_PROFILES.map(({ model, vendor }) => (
+						<option key={model} value={model}>
+							{VENDOR_LABELS[vendor]} {model}
+						</option>
+					))}
+				</Select>
+			</LabeledField>
+			{profile ? (
+				<Stack gap={1}>
+					<Text as="p" size="sm">
+						{profile.model} ({profile.revision})
+					</Text>
+					{meta.pgns.map((pgn) => {
+						const input = profile.receive.includes(Number(pgn));
+						const output = profile.transmit.includes(Number(pgn));
+						return (
+							<Text as="p" key={pgn} size="sm" tone={input ? "neutral" : "warning"}>
+								PGN {pgn}:{" "}
+								{input
+									? output
+										? "receive and transmit listed"
+										: "receive listed"
+									: output
+										? "transmit only"
+										: "not listed"}
+							</Text>
+						);
+					})}
+					<Text as="p" size="sm">
+						{receiverGuidance(profile, meta.key, meta.pgns)}
+					</Text>
+					<Cluster>
+						<Button
+							as="a"
+							href="https://github.com/NearlCrews/signalk-nmea2000-emitter-cannon/blob/main/docs/receivers.md"
+							target="_blank"
+							rel="noopener noreferrer"
+							variant="text"
+						>
+							Receiver sources (new tab)
+						</Button>
+					</Cluster>
+				</Stack>
+			) : (
+				<Stack gap={1}>
+					<Cluster gap={2}>
+						{vendorSupport.map(({ vendor, support }) => (
+							<Badge key={vendor} tone={VENDOR_SUPPORT[support].tone}>
+								{VENDOR_LABELS[vendor]}: {VENDOR_SUPPORT[support].label}
+							</Badge>
+						))}
+					</Cluster>
+					<Text as="p" size="sm" tone="muted">
+						Limited means only some reviewed models, PGNs or fields are listed.
+					</Text>
+				</Stack>
+			)}
+		</Stack>
+	);
+}
 
 /**
  * What each emitted PGN carries, in plain language. The dense row offers the
@@ -102,10 +189,6 @@ export default function ConversionDetail(props: Props): React.ReactElement {
 	const hasValidationError = props.validationIssues.some((issue) => issue.severity === "error");
 
 	const compatibility = meta.compatibility;
-	const vendorSupport = VENDOR_IDS.flatMap((vendor) => {
-		const support = compatibility?.vendors[vendor];
-		return support === undefined ? [] : [{ vendor, support }];
-	});
 	const health = conversionHealth(status);
 	const healthMessage =
 		health.state === "publisher-filter-mismatch"
@@ -173,6 +256,7 @@ export default function ConversionDetail(props: Props): React.ReactElement {
 					value={cfg.resend}
 					onValueChange={props.onSetResend}
 					min={0}
+					max={MAX_RESEND_SECONDS}
 					integer
 					fallback={0}
 				/>
@@ -328,18 +412,7 @@ export default function ConversionDetail(props: Props): React.ReactElement {
 				) : null}
 				{/* Compatibility and legacy notes as visible body text so the
 				    information is reachable without a mouse hover. */}
-				{vendorSupport.length > 0 ? (
-					<Cluster gap={2}>
-						<Text tone="muted" size="sm">
-							Vendor receive lists:
-						</Text>
-						{vendorSupport.map(({ vendor, support }) => (
-							<Badge key={vendor} tone={VENDOR_SUPPORT[support].tone}>
-								{VENDOR_LABELS[vendor]}: {VENDOR_SUPPORT[support].label}
-							</Badge>
-						))}
-					</Cluster>
-				) : null}
+				<ReceiverSupport meta={meta} />
 				{compatibility?.note ? (
 					<Text as="p" tone="muted" size="sm">
 						{compatibility.note}

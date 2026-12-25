@@ -36,14 +36,19 @@ const pluginPackages = () =>
 function bundledPackageNames() {
 	const result = spawnSync(
 		process.execPath,
-		["node_modules/webpack-cli/bin/cli.js", "--config", "webpack.config.cjs", "--json"],
+		[
+			"node_modules/webpack/bin/webpack.js",
+			"--config",
+			"webpack.config.cjs",
+			"--json=.panel-stats.json",
+		],
 		{ cwd: new URL(".", repositoryDir).pathname, encoding: "utf8", maxBuffer: 512 * 1024 * 1024 },
 	);
 	if (result.status !== 0) {
 		process.stderr.write(result.stderr ?? "");
 		throw new Error("webpack did not produce a module list");
 	}
-	const stats = JSON.parse(result.stdout);
+	const stats = JSON.parse(readFileSync(new URL(".panel-stats.json", repositoryDir), "utf8"));
 	const names = new Set();
 	// Recurse rather than reading the top level only. Module concatenation nests
 	// the records it merged, and those nested entries can carry a package the

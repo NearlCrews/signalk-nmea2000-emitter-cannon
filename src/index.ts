@@ -234,6 +234,7 @@ export default function createPlugin(app: SignalKApp): SignalKPlugin {
 	// conversions to enable. It outlives PluginManager restarts: the shared
 	// getMetadata reads through the `pluginManager` closure so it always sees the
 	// current instance (or the standalone catalog before the first start).
+	let requests = new AbortController();
 	const advisor = new Advisor({
 		buildInventory: () => buildLiveInventory(app),
 		getMetadata,
@@ -243,15 +244,28 @@ export default function createPlugin(app: SignalKApp): SignalKPlugin {
 		// or on a multi-day timer, never a hot path, and the client is
 		// stateless.
 		fetchHistoric: (url, lookbackDays) =>
-			fetchHistoricPaths(new QuestDBClient({ url }), lookbackDays),
-		probeQuestDB: (url) => new QuestDBClient({ url }).probe(),
+			fetchHistoricPaths(new QuestDBClient({ url, signal: requests.signal }), lookbackDays),
+		probeQuestDB: (url) => new QuestDBClient({ url, signal: requests.signal }).probe(),
 	});
 
 	// Drives the optional periodic review. Reconfigured on every startPlugin
 	// from the advisor.schedule config, cleared on stopPlugin. A scheduled-run
 	// rejection is logged here (user-triggered runs already log via the router).
 	const advisorScheduler = new AdvisorScheduler(
-		() => advisor.runReview(),
+		() => {
+			const manager = pluginManager;
+			return advisor.runReview((current) => {
+				const settings = migrateLegacyConfig(current).advisor;
+				return (
+					hostActive &&
+					manager !== null &&
+					manager === pluginManager &&
+					(app.readPluginOptions?.() as { enabled?: boolean } | undefined)?.enabled !== false &&
+					settings?.enabled === true &&
+					settings.schedule?.periodic === true
+				);
+			});
+		},
 		(err) => app.error(`advisor periodic review failed: ${errMessage(err)}`),
 	);
 
@@ -303,6 +317,8 @@ export default function createPlugin(app: SignalKApp): SignalKPlugin {
 	}
 
 	function stopManager(suppressStatus = false): void {
+		requests.abort();
+		requests = new AbortController();
 		advisorScheduler.stop();
 		const manager = pluginManager;
 		pluginManager = null;

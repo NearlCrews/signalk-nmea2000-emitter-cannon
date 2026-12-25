@@ -2,6 +2,11 @@
 
 ## PGN not appearing on the NMEA 2000 bus
 
+Check **Status** first. **Dry run** deliberately suppresses output. **Host
+ready** and the accepted count cannot rule out an offline connection because
+a diagnostic listener can receive an event. See [output configuration](output-safety.md)
+and [provider limitations](wire-checks.md#provider-limitations).
+
 - Check the Signal K server log for plugin errors.
 - Confirm the relevant conversion is enabled in the admin UI.
 - Confirm Signal K is publishing the source path you expect (verify with the
@@ -60,7 +65,7 @@ Open **Server, then Connections** and confirm an NMEA 2000 connection exists, is
 enabled, and is running. A connection that was disabled or deleted after the
 plugin started is the usual cause: the server reports output as available only
 once and never withdraws it, so without this check the plugin would keep
-reporting "Running". The error clears by itself on the first delivered write.
+reporting "Running". The error clears by itself on the first event a listener accepts.
 
 ## A value is visible in Signal K but its field is blank on the display
 
@@ -184,6 +189,22 @@ also refreshes automatically. If discovery fails, the existing suggestions are
 retained and **Retry path inventory** appears with the error. Publisher filters for
 mapped paths are under **Advanced publisher filters** and should normally stay
 on **All publishers**.
+
+## Position or quality data disappears
+
+Compare the input publisher, UTC time and age in **Status**. GPS stops when
+the receiver stops. A known invalid fix suppresses position even if the
+decoder supplied coordinates. Quality fields from another receiver or epoch
+are omitted. Check the source clock, GNSS method and integrity paths.
+A GGA or GNS altitude needs geoidal separation from that same fix. Do not
+increase the resend interval to mask a failed source.
+
+## AIS or DSC output is missing
+
+Select each conversion separately. Check [the event contract](ais-wire.md),
+including sender identity, timestamp, and the three distress fields in one
+update. For base stations confirm raw output support. The plugin cannot
+reconstruct a distress event from cached paths.
 
 ## A Garmin display flashes the position or reports GPS lost at the dock
 

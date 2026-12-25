@@ -78,11 +78,7 @@ export default function createTransmissionParametersConversion(): ConversionModu
 						transmissionGear,
 						oilPressure: pressure,
 						oilTemperature: temperature,
-						// An empty array encodes no active status flags. The pinned
-						// ts-pgns models this particular field as an 8-bit number (only
-						// PGN 127489 has BITLOOKUP status fields), and an empty array
-						// still encodes as 0, so this stays compatible either way.
-						discreteStatus1: [],
+						discreteStatus1: 0,
 					},
 				},
 			];

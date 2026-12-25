@@ -1,7 +1,6 @@
 import { N2K_BROADCAST_DST, N2K_DEFAULT_SID } from "../constants.js";
-import type { ConversionCallback, ConversionModule, SignalKApp } from "../types/index.js";
-import { getSelfValue } from "../utils/pathUtils.js";
-import { toFiniteInRange, toValidNumber } from "../utils/validation.js";
+import type { ConversionModule, SignalKApp, StreamInput } from "../types/index.js";
+import { toFiniteInRange } from "../utils/validation.js";
 
 const N2K_DEPTH_PRIORITY = 3;
 // PGN 128267 offset is signed 16-bit at 0.001 m resolution.
@@ -10,50 +9,40 @@ const MAX_DEPTH_OFFSET_M = 32.764;
 // PGN 128267 depth is unsigned 32-bit at 0.01 m resolution.
 const MAX_DEPTH_M = 42_949_672.92;
 
-export default function createDepthConversion(app: SignalKApp): ConversionModule<[number | null]> {
+type DepthInputs = [number | null, (number | null)?, (number | null)?];
+
+export default function createDepthConversion(_app: SignalKApp): ConversionModule<DepthInputs> {
+	let inputs: readonly (StreamInput | undefined)[] | undefined;
 	return {
 		title: "Water Depth (PGN 128267)",
 		optionKey: "DEPTH",
 		category: "navigation",
 		presets: ["basic-nav"],
-		keys: ["environment.depth.belowTransducer"],
-		callback: ((belowTransducer: number | null) => {
-			// PGN 128267 `depth` is an unsigned u32 at 0.01m resolution. Both ends
-			// wrap into garbage on the wire rather than being rejected, so drop
-			// the frame instead of encoding nonsense.
+		keys: [
+			"environment.depth.belowTransducer",
+			"environment.depth.surfaceToTransducer",
+			"environment.depth.transducerToKeel",
+		],
+		onStreamInputs(next) {
+			inputs = next;
+		},
+		callback: (belowTransducer, surface, keel) => {
 			const depth = toFiniteInRange(belowTransducer, 0, MAX_DEPTH_M);
-			if (depth === undefined) {
-				return [];
-			}
-
-			const surfaceToTransducer = toValidNumber(
-				getSelfValue(app, "environment.depth.surfaceToTransducer"),
-			);
-			const transducerToKeel = toValidNumber(
-				getSelfValue(app, "environment.depth.transducerToKeel"),
-			);
-
-			// PGN 128267 `offset` is the signed distance between the
-			// transducer and a reference: positive = distance to the surface,
-			// negative = distance to the keel. SK `surfaceToTransducer` is the
-			// positive distance down from the waterline, so it encodes as a
-			// positive offset. SK `transducerToKeel` is the positive distance
-			// down to the keel, so it encodes as a negative offset. When neither
-			// is configured, leave the field undefined so canboatjs encodes the
-			// spec's "data not available" sentinel rather than 0, which would
-			// claim the transducer sits exactly at the waterline.
-			//
-			// The field is signed 16-bit at 0.001 m, so it only reaches about
-			// +-32.7 m. A configured offset past that would wrap and come out with
-			// the opposite sign (+50 m decodes as -15.536 m), which is worse than
-			// no offset at all, so an unencodable offset is left undefined.
-			let offset: number | undefined;
-			if (surfaceToTransducer !== null) {
-				offset = toFiniteInRange(surfaceToTransducer, MIN_DEPTH_OFFSET_M, MAX_DEPTH_OFFSET_M);
-			} else if (transducerToKeel !== null) {
-				offset = toFiniteInRange(-transducerToKeel, MIN_DEPTH_OFFSET_M, MAX_DEPTH_OFFSET_M);
-			}
-
+			if (depth === undefined) return [];
+			// DPT publishes a positive magnitude. The N2K decoder preserves the negative sign.
+			// Use offsets from the same sample only. A previous surface reference must
+			// never mask a change to keel or a reading from another depth sounder.
+			const reading = inputs?.[0];
+			const matches = (index: number) =>
+				!inputs ||
+				(reading?.source &&
+					reading.source === inputs[index]?.source &&
+					reading.timestamp === inputs[index]?.timestamp);
+			const up = matches(1) ? toFiniteInRange(surface, 0, MAX_DEPTH_OFFSET_M) : undefined;
+			const down = matches(2)
+				? toFiniteInRange(keel, MIN_DEPTH_OFFSET_M, -MIN_DEPTH_OFFSET_M)
+				: undefined;
+			const offset = down === undefined ? up : up === undefined ? -Math.abs(down) : undefined;
 			return [
 				{
 					prio: N2K_DEPTH_PRIORITY,
@@ -66,14 +55,11 @@ export default function createDepthConversion(app: SignalKApp): ConversionModule
 					},
 				},
 			];
-		}) as ConversionCallback<[number | null]>,
+		},
 
 		tests: [
 			{
-				input: [4.5],
-				skSelfData: {
-					"environment.depth.surfaceToTransducer": { value: 1 },
-				},
+				input: [4.5, 1],
 				expected: [
 					{
 						prio: 3,
@@ -88,10 +74,7 @@ export default function createDepthConversion(app: SignalKApp): ConversionModule
 				],
 			},
 			{
-				input: [2.1],
-				skSelfData: {
-					"environment.depth.transducerToKeel": { value: 3 },
-				},
+				input: [2.1, null, 3],
 				expected: [
 					{
 						prio: 3,

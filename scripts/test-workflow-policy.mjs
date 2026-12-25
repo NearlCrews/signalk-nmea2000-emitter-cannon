@@ -23,7 +23,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - run: npx playwright install --with-deps chromium
-      - run: npx --yes npm@12.0.2 run verify:browser
+      - run: npx --yes npm@12.2.3 run verify:browser
 
   floor:
     steps:
@@ -44,7 +44,7 @@ assert.deepEqual([...workflowTriggers("on: push\n")], ["push"]);
 
 assert.deepEqual(
 	npmScriptsInvoked(
-		"npm run -s tsc7 -- --noEmit && npm run --silent verify && npx --yes npm@12.0.2 run build && npm test && npm ci && npm audit --omit=dev",
+		"npm run -s tsc7 -- --noEmit && npm run --silent verify && npx --yes npm@12.2.3 run build && npm test && npm ci && npm audit --omit=dev",
 	),
 	["tsc7", "verify", "build", "test"],
 );

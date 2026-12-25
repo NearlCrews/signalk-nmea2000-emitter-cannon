@@ -5,6 +5,7 @@ import type {
 	SignalKPlugin,
 } from "../types/index.js";
 import { errMessage } from "../utils/errorUtils.js";
+import { GnssFixSid } from "../utils/gnssFixSid.js";
 import { isDefined } from "../utils/pathUtils.js";
 import { extractPgnsFromTitle } from "../utils/pgnUtils.js";
 import createAcStatusConversion from "./acStatus.js";
@@ -89,6 +90,7 @@ export function createConversionModules(
 	// Every conversion factory EXCEPT pgnList: pgnList needs the title-derived
 	// PGN list from these modules to build its 126464 transmit advertisement,
 	// so it must be constructed after the data conversions are loaded.
+	const gnss = new GnssFixSid();
 	const dataConversionFactories: ConversionModuleFactory[] = [
 		createAcStatusConversion,
 		createAisConversion,
@@ -97,7 +99,7 @@ export function createConversionModules(
 		createBatteryConversion,
 		createBearingDistanceBetweenMarksConversion,
 		createChargerStatusConversion,
-		createCogSogConversion,
+		(app) => createCogSogConversion(app, gnss),
 		createDcVoltageCurrentConversion,
 		createDepthConversion,
 		createDirectionDataConversion,
@@ -107,8 +109,8 @@ export function createConversionModules(
 		createEngineStaticConversion,
 		createEngineTripConversion,
 		createEnvironmentParametersConversion,
-		createGnssDataConversion,
-		createGpsConversion,
+		(app) => createGnssDataConversion(app, gnss),
+		(app) => createGpsConversion(app, gnss),
 		createHeadingConversion,
 		createHeaveConversion,
 		createHumidityConversion,

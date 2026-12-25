@@ -20,7 +20,15 @@ export interface ConversionOptions {
 // Normalized internal shape. Per-conversion options live under
 // `conversions` keyed by each module's `optionKey`, narrowing every read
 // to `ConversionOptions | undefined` instead of the wide wire-format union.
+export interface StreamInput {
+	source?: string;
+	timestamp: number;
+	revision: number;
+}
+
 export interface PluginOptions {
+	dryRun?: boolean;
+	canboatV4?: boolean;
 	globalResendInterval?: number;
 	conversions: Record<string, ConversionOptions>;
 }
@@ -36,6 +44,8 @@ export function isConversionOptions(v: ConversionOptions | undefined): v is Conv
 // modules declare a precise input type. Switching to arrow-style under
 // strictFunctionTypes would break compilation in every module.
 export interface SubConversionModule<T extends unknown[] = unknown[]> {
+	onStreamValue?(index: number, input: StreamInput, value: unknown): void;
+	onStreamInputs?(inputs: readonly (StreamInput | undefined)[]): void;
 	title?: string;
 	/**
 	 * The mapping table row this sub-conversion came from, when the factory
@@ -66,6 +76,8 @@ export interface SubConversionModule<T extends unknown[] = unknown[]> {
 }
 
 export interface ConversionModule<T extends unknown[] = unknown[]> {
+	onStreamValue?(index: number, input: StreamInput, value: unknown): void;
+	onStreamInputs?(inputs: readonly (StreamInput | undefined)[]): void;
 	title: string;
 	optionKey: string;
 	category: import("../config/enums.js").ConversionCategory;

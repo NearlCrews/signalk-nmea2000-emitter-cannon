@@ -17,6 +17,7 @@ import type {
 	SignalKApp,
 	SubConversionModule,
 } from "../types/index.js";
+import { engineStatus } from "../utils/engineStatus.js";
 import { isPlainObject, isValidNumber, toFiniteInRange } from "../utils/validation.js";
 import {
 	instanceList,
@@ -61,9 +62,8 @@ function normalizedEngineConfig(config: unknown): EngineConfig | null {
 }
 
 export default function createEngineParametersConversions(
-	_app: SignalKApp,
+	app: SignalKApp,
 ): ConversionModule<unknown[]>[] {
-	// discrete status fields are not yet implemented
 	const engParKeys = [
 		"oilPressure",
 		"oilTemperature",
@@ -176,7 +176,8 @@ export default function createEngineParametersConversions(
 				const engParTimeouts = engParKeys.map(() => DEFAULT_DATA_TIMEOUT_MS);
 				const engRapidTimeouts = engRapidKeys.map(() => DEFAULT_DATA_TIMEOUT_MS);
 
-				const dyn = engines.map((engine) => ({
+				const dynamic = (engine: EngineConfig, alarms = engineStatus(app, engine.signalkId)) => ({
+					onStreamInputs: alarms.onStreamInputs,
 					keys: engParKeys.map((key) => `propulsion.${engine.signalkId}.${key}`),
 					timeouts: engParTimeouts,
 					callback: ((
@@ -237,24 +238,19 @@ export default function createEngineParametersConversions(
 						const engineTorqueRatio = toFiniteInRange(engTorque, 0, 1);
 						const engineTorque = engineTorqueRatio === undefined ? null : engineTorqueRatio * 100;
 
-						// All-null payload would otherwise replace a useful entry
-						// from another producer on the bus. The two discrete-status
-						// arrays are always present and always empty, so they carry no
-						// data of their own and cannot keep the frame alive.
-						if (
-							oilPressure === null &&
-							oilTemperature === null &&
-							temperature === null &&
-							alternatorPotential === null &&
-							fuelRateConverted === null &&
-							totalEngineHours === null &&
-							coolantPressure === null &&
-							fuelPressure === null &&
-							engineLoad === null &&
-							engineTorque === null
-						) {
-							return [];
-						}
+						const readings = [
+							oilPressure,
+							oilTemperature,
+							temperature,
+							alternatorPotential,
+							fuelRateConverted,
+							totalEngineHours,
+							coolantPressure,
+							fuelPressure,
+							engineLoad,
+							engineTorque,
+						];
+						if (readings.every((value) => value === null)) return [];
 
 						return [
 							{
@@ -271,8 +267,7 @@ export default function createEngineParametersConversions(
 									totalEngineHours,
 									coolantPressure,
 									fuelPressure,
-									discreteStatus1: [],
-									discreteStatus2: [],
+									...alarms.read(readings),
 									engineLoad,
 									engineTorque,
 								},
@@ -383,7 +378,8 @@ export default function createEngineParametersConversions(
 							expected: [],
 						},
 					],
-				}));
+				});
+				const dyn = engines.map((engine) => dynamic(engine));
 
 				const rapid = engines.map((engine) => ({
 					keys: engRapidKeys.map((key) => `propulsion.${engine.signalkId}.${key}`),

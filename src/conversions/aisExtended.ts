@@ -1,4 +1,9 @@
-import { DEFAULT_DATA_TIMEOUT_MS, N2K_BROADCAST_DST, N2K_DEFAULT_PRIORITY } from "../constants.js";
+import {
+	DEFAULT_DATA_TIMEOUT_MS,
+	N2K_BROADCAST_DST,
+	N2K_DEFAULT_PRIORITY,
+	SOURCE_TYPE,
+} from "../constants.js";
 import type {
 	ConversionCallback,
 	ConversionModule,
@@ -9,13 +14,15 @@ import {
 	AIS_NAME_CHARS,
 	AIS_SAFETY_TEXT_CHARS,
 	type AisShipType,
+	fixedAisText,
 	MAX_AIS_DECIMETER_FIELD,
 	MAX_AIS_SOG_METERS_PER_SECOND,
 	parseMmsi,
+	safetyEventHandler,
 	starboardOffset,
+	validShipType,
 } from "../utils/aisUtils.js";
 import {
-	clampString,
 	isValidLatitude,
 	isValidLongitude,
 	toFiniteInRange,
@@ -30,10 +37,7 @@ interface Position extends GeoPosition {
 	altitude?: number;
 }
 
-// AIS safety broadcasts are intentionally infrequent: 5 minutes of staleness
-// is still useful, while reapplying DEFAULT_DATA_TIMEOUT_MS would expire
-// after 10 seconds and silently mute the message between repeats.
-const SAFETY_MESSAGE_TIMEOUT_MS = 300000;
+const SAFETY_PATH = "communication.ais.safetyMessage";
 // The 6-bit AIS timestamp lookup reads 0 through 59 as a literal UTC second
 // and 60 as "not available". These own-vessel reports carry no fix second,
 // and they ride the resend path, so a clock-derived second would restamp a
@@ -94,7 +98,6 @@ export default function createAisExtendedConversions(
 			title: "AIS Class B Position (PGN 129039)",
 			optionKey: "AIS_CLASS_B_POSITION",
 			category: "ais",
-			presets: ["full-ais"],
 			keys: classBPositionKeys,
 			timeouts: classBPositionKeys.map(() => DEFAULT_DATA_TIMEOUT_MS),
 			callback: ((
@@ -137,9 +140,10 @@ export default function createAisExtendedConversions(
 							// toUnsignedAngle.
 							cog: toUnsignedAngle(cog),
 							sog: toFiniteInRange(sog, 0, MAX_CLASS_B_SOG_METERS_PER_SECOND),
-							aisTransceiverInformation: "Channel A VDL reception",
+							aisTransceiverInformation: "Own information not broadcast",
 							heading: toUnsignedAngle(heading),
 							regionalApplication: 0,
+							regionalApplicationB: 0,
 							// Signal K describes no radio subtype or optional capability
 							// for this vessel, and there is no physical transceiver behind
 							// this frame at all, so these follow the same conservative
@@ -171,7 +175,7 @@ export default function createAisExtendedConversions(
 							fields: {
 								aisCommunicationState: "SOTDMA",
 								aisMode: "Autonomous",
-								aisTransceiverInformation: "Channel A VDL reception",
+								aisTransceiverInformation: "Own information not broadcast",
 								band: "Top 525 kHz of marine band",
 								canHandleMsg22: "No",
 								cog: 1.501,
@@ -184,6 +188,7 @@ export default function createAisExtendedConversions(
 								positionAccuracy: "Low",
 								raim: "not in use",
 								regionalApplication: 0,
+								regionalApplicationB: 0,
 								repeatIndicator: "Initial",
 								sog: 0.05,
 								timeStamp: AIS_TIMESTAMP_UNAVAILABLE,
@@ -201,7 +206,6 @@ export default function createAisExtendedConversions(
 			title: "AIS Class B Extended (PGN 129040)",
 			optionKey: "AIS_CLASS_B_EXTENDED",
 			category: "ais",
-			presets: ["full-ais"],
 			keys: classBExtendedKeys,
 			timeouts: classBExtendedKeys.map(() => DEFAULT_DATA_TIMEOUT_MS),
 			callback: ((
@@ -213,7 +217,7 @@ export default function createAisExtendedConversions(
 				shipType: AisShipType | null,
 				fromCenter: number | null,
 				fromBow: number | null,
-				length: number | null,
+				length: number | { overall?: number } | null,
 				beam: number | null,
 			) => {
 				if (
@@ -230,7 +234,11 @@ export default function createAisExtendedConversions(
 				const mmsi = selfMmsi();
 				if (!mmsi) return [];
 
-				const validLength = toFiniteInRange(length, 0, MAX_AIS_DIMENSION_METERS);
+				const validLength = toFiniteInRange(
+					typeof length === "object" ? length?.overall : length,
+					0,
+					MAX_AIS_DIMENSION_METERS,
+				);
 				const validBeam = toFiniteInRange(beam, 0, MAX_AIS_DIMENSION_METERS);
 				const fromStarboard = toFiniteInRange(
 					starboardOffset(validBeam, fromCenter),
@@ -241,9 +249,7 @@ export default function createAisExtendedConversions(
 				// canboat SHIP_TYPE is a numeric LOOKUP. Passing the SK
 				// `shipType.id` directly avoids the silent-encode-as-zero
 				// failure mode of passing an unmatched string label.
-				const typeOfShip = Number.isInteger(shipType?.id)
-					? toFiniteInRange(shipType?.id, 0, 252)
-					: undefined;
+				const typeOfShip = validShipType(shipType?.id);
 
 				return [
 					{
@@ -252,6 +258,9 @@ export default function createAisExtendedConversions(
 						dst: N2K_BROADCAST_DST,
 						fields: {
 							messageId: "Extended Class B position report",
+							regionalApplication: 0,
+							regionalApplicationB: 0,
+							spare25: 0,
 							repeatIndicator: "Initial",
 							userId: mmsi,
 							longitude: position.longitude,
@@ -263,15 +272,19 @@ export default function createAisExtendedConversions(
 							// toUnsignedAngle.
 							cog: toUnsignedAngle(cog),
 							sog: toFiniteInRange(sog, 0, MAX_CLASS_B_SOG_METERS_PER_SECOND),
-							aisTransceiverInformation: "Channel A VDL reception",
+							aisTransceiverInformation: "Own information not broadcast",
 							trueHeading: toUnsignedAngle(heading),
 							typeOfShip,
 							length: validLength,
 							beam: validBeam,
 							positionReferenceFromStarboard: fromStarboard,
-							positionReferenceFromBow: toFiniteInRange(fromBow, 0, MAX_AIS_DIMENSION_METERS),
-							name: clampString(selfName(), AIS_NAME_CHARS),
-							dte: "Available",
+							positionReferenceFromBow: toFiniteInRange(
+								fromBow,
+								0,
+								validLength ?? MAX_AIS_DIMENSION_METERS,
+							),
+							name: fixedAisText(selfName(), AIS_NAME_CHARS),
+							dte: "Not available",
 							aisMode: "Autonomous",
 						},
 					},
@@ -286,7 +299,7 @@ export default function createAisExtendedConversions(
 					AisShipType | null,
 					number | null,
 					number | null,
-					number | null,
+					number | { overall?: number } | null,
 					number | null,
 				]
 			>,
@@ -312,14 +325,17 @@ export default function createAisExtendedConversions(
 							dst: 255,
 							fields: {
 								aisMode: "Autonomous",
-								aisTransceiverInformation: "Channel A VDL reception",
+								aisTransceiverInformation: "Own information not broadcast",
 								beam: 7,
 								cog: 1.501,
-								dte: "Available",
+								dte: "Not available",
 								latitude: 39.1296,
 								length: 30,
 								longitude: -76.3947,
 								messageId: "Extended Class B position report",
+								regionalApplication: 0,
+								regionalApplicationB: 0,
+								spare25: 0,
 								name: "MY VESSEL",
 								positionAccuracy: "Low",
 								positionReferenceFromBow: 9,
@@ -349,7 +365,6 @@ export default function createAisExtendedConversions(
 			title: "AIS SAR Aircraft Position (PGN 129798)",
 			optionKey: "AIS_SAR_AIRCRAFT",
 			category: "ais",
-			presets: ["full-ais"],
 			// Altitude is read from the position value (position.altitude),
 			// not a non-canonical navigation.altitude top-level path.
 			keys: sarAircraftKeys,
@@ -383,19 +398,21 @@ export default function createAisExtendedConversions(
 						dst: N2K_BROADCAST_DST,
 						fields: {
 							messageId: "Standard SAR aircraft position report",
+							reservedForRegionalApplications: 0,
+							spare: 0,
 							repeatIndicator: "Initial",
 							userId: mmsi,
 							longitude: position.longitude,
 							latitude: position.latitude,
-							positionAccuracy: "High",
-							raim: "in use",
+							positionAccuracy: "Low",
+							raim: "not in use",
 							timeStamp: AIS_TIMESTAMP_UNAVAILABLE,
 							// COG is an unsigned [0, 2pi) field; see toUnsignedAngle.
 							cog: toUnsignedAngle(cog),
 							sog: toFiniteInRange(sog, 0, MAX_SAR_SOG_METERS_PER_SECOND),
-							aisTransceiverInformation: "Channel A VDL reception",
+							aisTransceiverInformation: "Own information not broadcast",
 							altitude: toFiniteInRange(altitude, MIN_SAR_ALTITUDE_METERS, MAX_SAR_ALTITUDE_METERS),
-							dte: "Available",
+							dte: "Not available",
 						},
 					},
 				];
@@ -410,15 +427,17 @@ export default function createAisExtendedConversions(
 							pgn: 129798,
 							dst: 255,
 							fields: {
-								aisTransceiverInformation: "Channel A VDL reception",
+								aisTransceiverInformation: "Own information not broadcast",
 								altitude: 500,
 								cog: 0.7854,
-								dte: "Available",
+								dte: "Not available",
 								latitude: 40.7128,
 								longitude: -74.006,
 								messageId: "Standard SAR aircraft position report",
-								positionAccuracy: "High",
-								raim: "in use",
+								reservedForRegionalApplications: 0,
+								spare: 0,
+								positionAccuracy: "Low",
+								raim: "not in use",
 								repeatIndicator: "Initial",
 								sog: 25.7,
 								timeStamp: AIS_TIMESTAMP_UNAVAILABLE,
@@ -438,15 +457,17 @@ export default function createAisExtendedConversions(
 							pgn: 129798,
 							dst: 255,
 							fields: {
-								aisTransceiverInformation: "Channel A VDL reception",
+								aisTransceiverInformation: "Own information not broadcast",
 								altitude: 500,
 								cog: 5.7832,
-								dte: "Available",
+								dte: "Not available",
 								latitude: 40.7128,
 								longitude: -74.006,
 								messageId: "Standard SAR aircraft position report",
-								positionAccuracy: "High",
-								raim: "in use",
+								reservedForRegionalApplications: 0,
+								spare: 0,
+								positionAccuracy: "Low",
+								raim: "not in use",
 								repeatIndicator: "Initial",
 								sog: 25.7,
 								timeStamp: AIS_TIMESTAMP_UNAVAILABLE,
@@ -458,58 +479,61 @@ export default function createAisExtendedConversions(
 			],
 		},
 
-		// AIS Safety Related Broadcast Message (PGN 129802)
-		//
-		// Broadcasting AIS safety messages may be regulated in some
-		// jurisdictions (transmit-class AIS station licensing, e.g. FCC ship
-		// station license in the US). This conversion is disable-by-default;
-		// operators must opt in via the plugin config and are responsible for
-		// confirming local rules permit transmit on AIS frequencies before
-		// enabling.
-		//
-		// Per ITU-R M.1371, transmit only if your vessel has a licensed AIS
-		// transceiver and the configured MMSI matches it.
+		// A provider-specific event, not a command to an AIS transceiver.
 		{
 			title: "AIS Safety Related Broadcast Message (PGN 129802)",
 			optionKey: "AIS_SAFETY_MESSAGE",
 			category: "ais",
-			presets: ["full-ais"],
-			// communication.ais.safetyMessage is not part of the canonical
-			// Signal K v1 schema; it is a convention used by AIS-aware
-			// upstream providers. Requires such a provider.
-			keys: ["communication.ais.safetyMessage"],
-			timeouts: [SAFETY_MESSAGE_TIMEOUT_MS],
-			callback: ((safetyMessage: string | null) => {
-				if (typeof safetyMessage !== "string") {
-					return [];
-				}
-
-				// Drop until self MMSI is published; see PGN 129039 above.
+			keys: [SAFETY_PATH],
+			sourceType: SOURCE_TYPE.ON_DELTA,
+			allowResend: false,
+			callback: safetyEventHandler(app, [SAFETY_PATH], (fields) => {
+				const text = fields.get(SAFETY_PATH);
+				// AIS Message 14 uses the 6-bit alphabet. Reject unrepresentable
+				// input before uppercasing and never truncate a safety instruction.
+				if (
+					typeof text !== "string" ||
+					text.length > AIS_SAFETY_TEXT_CHARS ||
+					/[^ -_a-z]/.test(text) ||
+					!/[^ @]/.test(text)
+				)
+					return;
 				const mmsi = selfMmsi();
-				if (!mmsi) return [];
-
-				// "Satety related" is the canonical canboat enum string;
-				// the misspelling lives in the upstream lookup table.
-				return [
-					{
-						prio: N2K_DEFAULT_PRIORITY,
-						pgn: 129802,
-						dst: N2K_BROADCAST_DST,
-						fields: {
-							messageId: "Satety related broadcast message",
-							repeatIndicator: "Initial",
-							sourceId: mmsi,
-							reserved: 1,
-							aisTransceiverInformation: "Channel A VDL reception",
-							safetyRelatedText: clampString(safetyMessage, AIS_SAFETY_TEXT_CHARS),
-						},
+				if (!mmsi) return;
+				return {
+					prio: N2K_DEFAULT_PRIORITY,
+					pgn: 129802,
+					dst: N2K_BROADCAST_DST,
+					fields: {
+						messageId: 14,
+						repeatIndicator: "Initial",
+						sourceId: mmsi,
+						reserved: 1,
+						spare6: 0,
+						aisTransceiverInformation: "Own information not broadcast",
+						safetyRelatedText: text.toUpperCase(),
 					},
-				];
-			}) as ConversionCallback<[string | null]>,
+				};
+			}),
 			tests: [
 				{
 					skSelfData: { mmsi: "367301250" },
-					input: ["STORM WARNING: SEVERE WEATHER APPROACHING FROM WEST"],
+					input: [
+						{
+							context: "vessels.self",
+							updates: [
+								{
+									$source: "safety",
+									values: [
+										{
+											path: SAFETY_PATH,
+											value: "STORM WARNING: SEVERE WEATHER APPROACHING FROM WEST",
+										},
+									],
+								},
+							],
+						},
+					],
 					expected: [
 						{
 							prio: 2,
@@ -519,8 +543,9 @@ export default function createAisExtendedConversions(
 								messageId: "Satety related broadcast message",
 								repeatIndicator: "Initial",
 								sourceId: 367301250,
+								spare6: 0,
 								reserved: 1,
-								aisTransceiverInformation: "Channel A VDL reception",
+								aisTransceiverInformation: "Own information not broadcast",
 								safetyRelatedText: "STORM WARNING: SEVERE WEATHER APPROACHING FROM WEST",
 							},
 						},

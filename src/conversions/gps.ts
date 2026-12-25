@@ -3,20 +3,22 @@ import {
 	MAX_SATELLITE_COUNT,
 	N2K_BROADCAST_DST,
 	N2K_DEFAULT_PRIORITY,
-	N2K_DEFAULT_SID,
 } from "../constants.js";
 import type {
 	ConversionCallback,
 	ConversionModule,
 	N2KMessage,
 	SignalKApp,
+	StreamInput,
 } from "../types/index.js";
 import { toN2KDateTime } from "../utils/dateUtils.js";
-import { getSelfValue } from "../utils/pathUtils.js";
+import { FIX_STALE_MS, GnssFixSid } from "../utils/gnssFixSid.js";
+import { sourceLeaf } from "../utils/sourceLeaf.js";
 import {
+	isIntegerInRange,
+	isPlainObject,
 	isValidLatitude,
 	isValidLongitude,
-	isValidNumber,
 	toFiniteInRange,
 } from "../utils/validation.js";
 
@@ -29,6 +31,11 @@ interface GpsPosition {
 }
 
 const GNSS_RATE_LIMIT_MS = 1000;
+// The published decimal RangeMax is rounded UP. At 1e-6 resolution the
+// next larger JS double already encodes as INT64_MIN in canboatjs 3.
+const MAX_ALTITUDE_M = 9_223_372_036_854.773;
+const MAX_DIFFERENTIAL_REFERENCE = 4092;
+const MAX_DIFFERENTIAL_AGE_S = 655.32;
 // PGN 129029 geoidalSeparation is signed 32-bit at 0.01 m. Real geoid heights
 // stay inside about 110 m either way, but the field wraps rather than
 // rejecting, so a garbage value would arrive as a plausible separation and
@@ -55,12 +62,22 @@ const GNSS_TYPE_BY_SK: ReadonlyMap<string, string> = new Map([
 	["gps+sbas/waas+glonass", "GPS+SBAS/WAAS+GLONASS"],
 	["chayka", "Chayka"],
 	["integrated", "integrated"],
+	["integrated navigation system", "integrated"],
 	["surveyed", "surveyed"],
 	["galileo", "Galileo"],
 ]);
 
 const GNSS_METHOD_BY_SK: ReadonlyMap<string, string> = new Map([
 	["no gps", "no GNSS"],
+	["no valid fix", "no GNSS"],
+	["error", "no GNSS"],
+	["autonomous", "GNSS fix"],
+	["differential", "DGNSS fix"],
+	["precise", "Precise GNSS"],
+	["rtk integer", "RTK Fixed Integer"],
+	["estimated", "Estimated (DR) mode"],
+	["manual", "Manual Input"],
+	["simulator", "Simulate mode"],
 	["no gnss", "no GNSS"],
 	["gnss fix", "GNSS fix"],
 	["dgnss fix", "DGNSS fix"],
@@ -89,10 +106,75 @@ function lookupLabel(table: ReadonlyMap<string, string>, value: unknown): string
 	return typeof value === "string" ? table.get(value.trim().toLowerCase()) : undefined;
 }
 
+function validPosition(value: unknown): value is GpsPosition {
+	return (
+		isPlainObject(value) && isValidLatitude(value.latitude) && isValidLongitude(value.longitude)
+	);
+}
+
+function fixLeaf(app: SignalKApp, input: StreamInput | undefined, key: string) {
+	if (!input?.source) return undefined;
+	const leaf = sourceLeaf(app.getSelfPath(`navigation.gnss.${key}`), input.source);
+	if (typeof leaf?.timestamp !== "string" || Date.parse(leaf.timestamp) !== input.timestamp)
+		return undefined;
+	return leaf;
+}
+
+// GNS reports one method per constellation. Unused constellations have
+// no fix. Different active methods cannot be represented by a single code.
+function fixMethod(quality: unknown): string | undefined {
+	if (!isPlainObject(quality)) return lookupLabel(GNSS_METHOD_BY_SK, quality);
+	const methods = new Set(
+		Object.values(quality).map((value) => lookupLabel(GNSS_METHOD_BY_SK, value)),
+	);
+	if (methods.size > 1) methods.delete("no GNSS");
+	return methods.size === 1 ? methods.values().next().value : undefined;
+}
+
+function fixQuality(app: SignalKApp, sample: StreamInput | undefined) {
+	const method = fixMethod(fixLeaf(app, sample, "methodQuality")?.value);
+	const status = fixLeaf(app, sample, "status")?.value;
+	if (
+		method === "no GNSS" ||
+		(typeof status === "string" && status.trim().toLowerCase() === "not valid")
+	)
+		return undefined;
+	return { method, status: lookupLabel(GNSS_INTEGRITY_BY_SK, status) };
+}
+
+function fixIntegrity(value: unknown, status: string | undefined) {
+	const integrity = lookupLabel(GNSS_INTEGRITY_BY_SK, value);
+	// Prefer a warning from either source field, even when the other says Safe.
+	if (integrity === "Unsafe" || status === "Unsafe") return "Unsafe";
+	if (integrity === "Caution" || status === "Caution") return "Caution";
+	return integrity ?? status ?? GNSS_INTEGRITY_UNCHECKED;
+}
+
+function fixAltitude(
+	position: GpsPosition,
+	antenna: Record<string, unknown> | undefined,
+	separation: number | undefined,
+) {
+	const embedded = toFiniteInRange(position.altitude, -MAX_ALTITUDE_M, MAX_ALTITUDE_M);
+	if (embedded !== undefined) return embedded;
+	const altitude = toFiniteInRange(antenna?.value, -MAX_ALTITUDE_M, MAX_ALTITUDE_M);
+	if (altitude === undefined) return undefined;
+	// nmea0183-signalk forwards orthometric height from GGA/GNS. PGN
+	// 129029 requires WGS-84, which n2k-signalk already supplies directly.
+	if (antenna?.sentence === "GGA" || antenna?.sentence === "GNS") {
+		return separation === undefined
+			? undefined
+			: toFiniteInRange(altitude + separation, -MAX_ALTITUDE_M, MAX_ALTITUDE_M);
+	}
+	return altitude;
+}
+
 export default function createGpsConversion(
 	app: SignalKApp,
+	gnss = new GnssFixSid(),
 ): ConversionModule<[GpsPosition | null]> {
 	let lastUpdate: number | null = null;
+	let input: StreamInput | undefined;
 
 	return {
 		title: "GPS Position (PGNs 129025, 129029)",
@@ -100,18 +182,27 @@ export default function createGpsConversion(
 		category: "navigation",
 		presets: ["basic-nav"],
 		keys: ["navigation.position"],
+		timeouts: [FIX_STALE_MS],
+		allowResend: false,
+		onStreamValue: (_index, sample, value) => {
+			// A COG or DOP timer can run before the GPS callback in this batch.
+			gnss.observe(sample, validPosition(value) && fixQuality(app, sample) ? value : undefined);
+		},
+		onStreamInputs: (inputs) => {
+			input = inputs[0];
+		},
 		callback: ((position: GpsPosition | null) => {
-			if (!position || typeof position !== "object") {
+			if (!validPosition(position)) return [];
+			// Recheck after stream coalescing in case the same-epoch quality
+			// arrived after the position. Invalid fixes must never reach rapid output.
+			const quality = fixQuality(app, input);
+			if (!quality) {
+				if (input) gnss.observe(input);
 				return [];
 			}
-
-			// PGN 129025 latitude/longitude are Int32 scaled at 1e-7 degrees.
-			// Out-of-range upstream values (NMEA 0183 bridge glitches, dead
-			// reckoning) are silently dropped by Garmin chartplotters: drop the
-			// frame here so we never put nonsense on the wire.
-			if (!isValidLatitude(position.latitude) || !isValidLongitude(position.longitude)) {
-				return [];
-			}
+			const timestamp = input?.timestamp ?? Date.now();
+			const sid = gnss.current(input);
+			if (input?.source && sid === undefined) return [];
 
 			const res: N2KMessage[] = [
 				{
@@ -125,38 +216,34 @@ export default function createGpsConversion(
 				},
 			];
 
-			const now = Date.now();
-			if (lastUpdate === null || now - lastUpdate > GNSS_RATE_LIMIT_MS) {
-				lastUpdate = now;
-
-				const { date, time } = toN2KDateTime();
-
-				const gnssType = getSelfValue(app, "navigation.gnss.type");
-				const method = getSelfValue(app, "navigation.gnss.methodQuality");
-				const integrity = getSelfValue(app, "navigation.gnss.integrity");
-				const numberOfSvs = getSelfValue(app, "navigation.gnss.satellites");
-				const hdop = getSelfValue(app, "navigation.gnss.horizontalDilution");
-				const pdop = getSelfValue(app, "navigation.gnss.positionDilution");
-				const geoidalSeparation = getSelfValue(app, "navigation.gnss.geoidalSeparation");
+			if (lastUpdate === null || timestamp - lastUpdate >= GNSS_RATE_LIMIT_MS) {
+				lastUpdate = timestamp;
+				const { date, time } = toN2KDateTime(new Date(timestamp));
+				if (!isIntegerInRange(date, 0, 65532)) return res;
+				const value = (key: string) => fixLeaf(app, input, key)?.value;
+				const gnssType = value("type");
+				const integrity = value("integrity");
+				const numberOfSvs = value("satellites");
+				const hdop = value("horizontalDilution");
+				const pdop = value("positionDilution");
+				const geoidalSeparation = value("geoidalSeparation");
 
 				const fields: N2KMessage["fields"] = {
-					sid: N2K_DEFAULT_SID,
+					sid,
+					referenceStations: 0,
 					date,
 					time,
 					latitude: position.latitude,
 					longitude: position.longitude,
 				};
-				if (isValidNumber(position.altitude)) fields.altitude = position.altitude;
 				const gnssTypeLabel = lookupLabel(GNSS_TYPE_BY_SK, gnssType);
 				if (gnssTypeLabel !== undefined) fields.gnssType = gnssTypeLabel;
-				const methodLabel = lookupLabel(GNSS_METHOD_BY_SK, method);
-				if (methodLabel !== undefined) fields.method = methodLabel;
-				fields.integrity = lookupLabel(GNSS_INTEGRITY_BY_SK, integrity) ?? GNSS_INTEGRITY_UNCHECKED;
+				if (quality.method !== undefined) fields.method = quality.method;
+				fields.integrity = fixIntegrity(integrity, quality.status);
 				// The satellite count and both dilution figures are narrow wire
 				// fields (uint8 and int16 at 0.01). An out-of-range value would wrap
 				// rather than be rejected, so a bogus reading is dropped instead.
-				const svs = toFiniteInRange(numberOfSvs, 0, MAX_SATELLITE_COUNT);
-				if (svs !== undefined) fields.numberOfSvs = svs;
+				if (isIntegerInRange(numberOfSvs, 0, MAX_SATELLITE_COUNT)) fields.numberOfSvs = numberOfSvs;
 				const hdopValue = toFiniteInRange(hdop, 0, MAX_N2K_DOP);
 				if (hdopValue !== undefined) fields.hdop = hdopValue;
 				const separation = toFiniteInRange(
@@ -165,6 +252,21 @@ export default function createGpsConversion(
 					MAX_GEOIDAL_SEPARATION_M,
 				);
 				if (separation !== undefined) fields.geoidalSeparation = separation;
+				const altitude = fixAltitude(position, fixLeaf(app, input, "antennaAltitude"), separation);
+				if (altitude !== undefined) fields.altitude = altitude;
+				const referenceStationId = value("differentialReference");
+				const ageOfDgnssCorrections = toFiniteInRange(
+					value("differentialAge"),
+					0,
+					MAX_DIFFERENTIAL_AGE_S,
+				);
+				if (
+					isIntegerInRange(referenceStationId, 0, MAX_DIFFERENTIAL_REFERENCE) &&
+					ageOfDgnssCorrections !== undefined
+				) {
+					fields.referenceStations = 1;
+					fields.list = [{ referenceStationId, ageOfDgnssCorrections }];
+				}
 				const pdopValue = toFiniteInRange(pdop, 0, MAX_N2K_DOP);
 				if (pdopValue !== undefined) fields.pdop = pdopValue;
 
@@ -181,11 +283,8 @@ export default function createGpsConversion(
 
 		tests: [
 			{
-				// Signal K's own spellings, which differ from canboat's for both
-				// lookups: "GNSS Fix" and "Combined GPS/GLONASS" used to encode as
-				// enum 0 ("no GNSS" and "GPS"). Integrity is deliberately absent, so
-				// this also pins the "no checking" fallback that keeps an omitted
-				// field from encoding as "Unsafe".
+				// No matching source or timestamp. Ignore even plausible quality
+				// metadata from the global tree and leave the SID unavailable.
 				input: [{ longitude: -75.487264, latitude: 32.0631296, altitude: 12.5 }],
 				skSelfData: {
 					"navigation.gnss.methodQuality": { value: "GNSS Fix" },
@@ -210,17 +309,11 @@ export default function createGpsConversion(
 						pgn: 129029,
 						dst: 255,
 						fields: {
-							sid: 87,
+							referenceStations: 0,
 							latitude: 32.0631296,
 							longitude: -75.487264,
 							altitude: 12.5,
-							gnssType: "GPS+GLONASS",
-							method: "GNSS fix",
 							integrity: "No integrity checking",
-							numberOfSvs: 9,
-							hdop: 1.2,
-							geoidalSeparation: -34.5,
-							pdop: 2.1,
 						},
 						__preprocess__: (testResult: N2KMessage) => {
 							// Remove dynamic date/time fields and canboat-decoder

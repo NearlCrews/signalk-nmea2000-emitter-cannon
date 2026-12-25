@@ -1,5 +1,6 @@
 // Runtime-neutral recommendation logic shared by the advisor and setup wizard.
 import type { ConversionMetadata } from "../api/types.js";
+import { requiresIndividualOptIn } from "../config/enums.js";
 import type { ConversionMap } from "../config/schema.js";
 import { isDefined, pathToPropName } from "../utils/pathUtils.js";
 import {
@@ -37,7 +38,7 @@ export function recommend(input: RecommendInput): Recommendation[] {
 	const out: Recommendation[] = [];
 
 	for (const conv of metadata) {
-		if (conv.paths.length === 0) continue;
+		if (conv.paths.length === 0 || requiresIndividualOptIn(conv.key)) continue;
 		// Resolve each declared path to its inventory entry once, then read
 		// live/liveSources off the entries instead of re-walking the Map.
 		const matched = conv.paths.map((p) => byPath.get(p)).filter(isDefined);

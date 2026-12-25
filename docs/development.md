@@ -4,7 +4,7 @@
 
 - Node.js `^22.22.2 || ^24.15.0 || ^26.0.0` (`.node-version` pins 22.22.2 for
   local development)
-- npm 12.0.2 for local development (`packageManager` pins npm 12.0.2)
+- npm 12.2.3 for local development (`packageManager` pins npm 12.2.3)
 - TypeScript, installed by the repository. `npm run check` type-checks with
   TypeScript 7 and `npm run check:ts6` repeats the check with the TypeScript 6
   compiler API that the linters still load. See the toolchain notes in
@@ -12,7 +12,7 @@
 
 The `devEngines` compatibility floor admits npm 10.9.7 because setup-node and
 the official Signal K Plugin CI begin with the npm bundled by their selected
-Node release. Repository-owned CI invokes npm 12.0.2 directly without replacing
+Node release. Repository-owned CI invokes npm 12.2.3 directly without replacing
 the runner's bundled npm installation. It runs the Node-independent gates once
 on the current Node 24 release, builds and unit tests on the Node 22.22.2
 toolchain floor, and mounts the packed panel in the Admin of Signal K 2.24.0
@@ -76,7 +76,7 @@ change, conversion callbacks transform them into CanboatJS-format N2K messages
 (`{ prio, pgn, dst, fields }`) which are emitted to the NMEA 2000 bus. Each
 conversion module is self-contained with its own Signal K path mappings,
 conversion logic, and embedded test cases. The plugin manager handles
-subscription lifecycle, debouncing, data freshness timeouts, and periodic
+subscription lifecycle, 10 ms sample windows, data freshness timeouts, and periodic
 resend timers. It also applies the Canboat-defined arbitration priority at the
 final emit boundary.
 
@@ -194,6 +194,18 @@ and Actions. Do not add an advanced CodeQL workflow while default setup remains
 enabled because GitHub rejects uploads from the competing configuration.
 
 ## Testing
+
+See [wire checks](wire-checks.md) for the independent byte packer and drift
+gate and [encoder units](encoder-units.md) for the optional second encoder.
+Use `SIGNALK_NODE_MODULES` to point the AIS tests at a disposable server's
+node_modules directory. The Admin integration jobs install a packed plugin
+with Dry run saved. Never attach these fixtures to a live CAN interface.
+
+The plugin uses the [Signal K plugin API](https://github.com/SignalK/signalk-server/blob/master/docs/develop/plugins/README.md).
+Keep the factory readiness listener across manager restarts and the route
+definitions available while disabled. Protect routes with the server's
+administrator check when security is enabled. Scheduled Advisor operations
+must recheck the manager and saved settings after asynchronous work.
 
 All conversion modules include embedded test cases that validate correct PGN
 message format, CanboatJS encoding/decoding compatibility, Signal K data path

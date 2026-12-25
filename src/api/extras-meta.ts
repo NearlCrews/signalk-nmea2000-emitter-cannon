@@ -95,18 +95,19 @@ const EXTRAS_BY_OPTION_KEY: Record<string, ExtrasMeta> = {
 // onto each ConversionMetadata as `description`. Use for regulatory or
 // compatibility notes that the user should see before enabling.
 //
-// AIS_SAFETY_MESSAGE: PGN 129802 broadcast is regulated. Mirrors the comment
-// in src/conversions/aisExtended.ts above the PGN 129802 conversion and the
-// AIS section of the README.
+const SHORT_FAST_WARNING =
+	"Verify your output provider on an isolated network. The canboatjs 3.20.0 SocketCAN driver sends this short Fast Packet without its transport header. A receiver may ignore or misread it.";
 const CONVERSION_DESCRIPTIONS: Record<string, string> = {
+	CHARGER_STATUS: SHORT_FAST_WARNING,
+	INVERTER_STATUS: SHORT_FAST_WARNING,
 	AIS_SAFETY_MESSAGE:
-		"Do not enable unless this vessel has a licensed AIS transceiver whose MMSI matches the value broadcast on the bus. Software-only emission of AIS safety messages violates ITU-R M.1371 and may breach license terms (e.g. US FCC ship station rules). Use Notifications (PGN 126985) for non-AIS alerts.",
+		"Enable individually only for a trusted AIS source. Verify the sender MMSI and downstream equipment before forwarding safety text. Use Notifications (PGN 126985) for local alerts.",
 	WIND_WEATHER_APPARENT:
 		"Bridges the synthetic apparent wind from signalk-virtual-weather-sensors (forecast wind plus vessel motion) to PGN 130306. Leave disabled if a real masthead anemometer feeds apparent wind: emitting both puts competing values on the bus.",
 	WIND_WEATHER_TRUE:
 		"Encodes ground-referenced forecast wind with the True (water referenced) value that populated True Wind fields on a tested ECHOMAP UHD2 setup. This is a model-specific display approximation, not a water-referenced wind calculation. Leave disabled with real wind or water-speed sensors, and verify behavior on the exact chartplotter model and firmware.",
 	DSC_CALLS:
-		"Rejects inputs that Signal K identifies as NMEA 2000 by using canonical $source values with available structured metadata and the server sources tree. You can also pin all DSC paths to a specific off-bus VHF or DSC provider. Leave disabled when no non-NMEA 2000 DSC provider publishes the required paths.",
+		"Requires one complete distress event from one publisher. Rejects inputs that Signal K identifies as NMEA 2000 by using canonical $source values with available structured metadata and the server sources tree. You can also pin all DSC paths to a specific off-bus VHF or DSC provider. Leave disabled when no non-NMEA 2000 DSC provider publishes the required paths.",
 	SWITCH_BANK:
 		"Status only: this reports switch states and never switches anything. Give each bank an instance no other device on the bus uses, because a digital switching system that hears two senders for one bank can show the wrong state for its own circuits.",
 	VESSEL_TRIP:

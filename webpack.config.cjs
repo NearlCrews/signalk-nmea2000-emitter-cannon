@@ -1,3 +1,4 @@
+require("@signalk/server-admin-ui-dependencies");
 const path = require("node:path");
 const MinimizerPlugin = require("minimizer-webpack-plugin");
 const webpack = require("webpack");

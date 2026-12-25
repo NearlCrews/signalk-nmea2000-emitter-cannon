@@ -1,4 +1,9 @@
-import { N2K_BROADCAST_DST, N2K_DEFAULT_PRIORITY, SOURCE_TYPE } from "../constants.js";
+import {
+	MAX_N2K_ANGLE_UNSIGNED_RADIANS,
+	N2K_BROADCAST_DST,
+	N2K_DEFAULT_PRIORITY,
+	SOURCE_TYPE,
+} from "../constants.js";
 import { classifySourceOrigin, SOURCE_ORIGIN } from "../recommendation/busSource.js";
 import type {
 	ConversionCallback,
@@ -13,12 +18,13 @@ import {
 	AIS_NAME_CHARS,
 	type AisShipType,
 	ATON_NAME_CHARS,
-	MAX_AIS_ANGLE_RADIANS,
+	fixedAisText,
 	MAX_AIS_DECIMETER_FIELD,
 	MAX_AIS_SOG_METERS_PER_SECOND,
 	parseImo,
 	parseMmsi,
 	starboardOffset,
+	validShipType,
 } from "../utils/aisUtils.js";
 import {
 	clampString,
@@ -59,6 +65,7 @@ interface AisDelta {
 		timestamp?: string;
 		source?: {
 			label?: string;
+			talker?: string;
 			type?: string;
 			src?: string | number;
 			pgn?: number;
@@ -84,9 +91,6 @@ const staticKeys = [
 	"registrations.imo",
 ];
 
-const positionKeys = ["navigation.position"];
-const atonTriggerKeys = [...staticKeys, ...positionKeys, "mmsi", "atonType"];
-const baseStationTriggerKeys = [...positionKeys, "mmsi"];
 // Signal K files AIS base stations under more than one context. n2k-signalk
 // decodes PGN 129793 into shore.basestations, while the NMEA 0183 parser files
 // message 4 under atons (vessels before 3.18.0) with sensors.ais.class BASE.
@@ -104,9 +108,11 @@ const AIS_RELEVANT_VALUE_PATHS = new Set([
 	"mmsi",
 	"sensors.ais.class",
 	...staticKeys,
-	...positionKeys,
+	"navigation.position",
 	...dynamicKeys,
 	"atonType",
+	"virtual",
+	"offPosition",
 ]);
 const AIS_RELEVANT_PARENT_PATHS = new Set<string>();
 for (const path of AIS_RELEVANT_VALUE_PATHS) {
@@ -119,7 +125,7 @@ for (const path of AIS_RELEVANT_VALUE_PATHS) {
 const AIS_COMPOSITE_CHILDREN: Readonly<Record<string, ReadonlySet<string>>> = {
 	"navigation.position": new Set(["longitude", "latitude"]),
 	"design.length": new Set(["overall"]),
-	"design.draft": new Set(["maximum"]),
+	"design.draft": new Set(["current", "maximum"]),
 	"design.aisShipType": new Set(["id"]),
 	atonType: new Set(["id"]),
 };
@@ -222,7 +228,10 @@ export default function createAisConversion(
 		sourceType: SOURCE_TYPE.ON_DELTA,
 		optionKey: "AIS",
 		category: "ais",
-		presets: ["full-ais"],
+		onOptionsLoaded: () => {
+			safeStateByContext.clear();
+			cachedSelfContext = null;
+		},
 		callback: ((delta: AisDelta) => {
 			if (!delta || typeof delta !== "object" || typeof delta.context !== "string") {
 				return [];
@@ -246,7 +255,7 @@ export default function createAisConversion(
 				cachedSelfContext = `vessels.${app.selfId}`;
 			}
 
-			if (ctx === cachedSelfContext) {
+			if (ctx === cachedSelfContext || ctx === "vessels.self") {
 				return [];
 			}
 
@@ -258,67 +267,121 @@ export default function createAisConversion(
 			const safeDelta = withoutNmea2000Updates(delta, () => app.getPath?.("sources"));
 			if (safeDelta === null) return [];
 			const nowMs = Date.now();
-			const currentIndex = buildDeltaIndex(safeDelta);
-			const index = stateForContext(safeStateByContext, ctx);
-			applyDeltaToState(index, safeDelta, nowMs);
-			if (index.size === 0) safeStateByContext.delete(ctx);
-
-			// The class marks a base station outside shore.basestations: the
-			// NMEA 0183 parser files message 4 under atons, and releases before
-			// 3.18.0 filed it under vessels.
-			const aisClass = indexedFindValue<string>(index, "sensors.ais.class");
-			const isBaseStation = isBaseStationContext || aisClass === "BASE";
-
-			if (isVessel && !isBaseStation) {
-				const hasStatic = indexHasAnyKeys(currentIndex, staticKeys);
-				const hasPosition = indexHasAnyKeys(currentIndex, positionKeys);
-
-				if (!hasStatic && !hasPosition) {
-					return [];
-				}
-
-				const mmsiValue = indexedFindValue<string>(index, "mmsi");
-
-				if (!mmsiValue || typeof mmsiValue !== "string") {
-					return [];
-				}
-
-				const res: N2KMessage[] = [];
-				if (aisClass === "B") {
-					if (hasPosition) {
-						const positionMessage = generateClassBPosition(mmsiValue, index, nowMs);
-						if (positionMessage) res.push(positionMessage);
+			const ownMmsi = isVessel ? app.getSelfPath?.("mmsi") : undefined;
+			// Keep identity, geometry and dynamic data scoped to one receiver.
+			return safeDelta.updates.flatMap((update): N2KMessage[] => {
+				if (!Array.isArray(update.values)) return [];
+				const publisher = update.$source || update.source?.label || "";
+				const talker = update.$source ? "" : (update.source?.talker ?? "");
+				if (typeof publisher !== "string" || typeof talker !== "string") return [];
+				const key = JSON.stringify([ctx, publisher, talker]);
+				const timing = parseUpdateTimestamp(update.timestamp, nowMs);
+				if (nowMs - timing.updatedAtMs > AIS_DYNAMIC_FRESHNESS_MS) return [];
+				const currentIndex = buildDeltaIndex({ context: ctx, updates: [update] });
+				const hasPosition = currentIndex.has("navigation.position");
+				const previous = safeStateByContext.get(key);
+				// A late speed-only report can otherwise overwrite a newer fix's
+				// motion even though that older speed has not expired yet.
+				if (previous) {
+					for (const path of currentIndex) {
+						const last = previous.get(path);
+						if (last && timing.updatedAtMs < last.updatedAtMs) return [];
 					}
-					if (hasStatic) res.push(...generateClassBStatic(mmsiValue, index));
+					const fix = previous.get("navigation.position");
+					if (
+						fix &&
+						timing.updatedAtMs < fix.updatedAtMs &&
+						indexHasAnyKeys(currentIndex, dynamicKeys)
+					)
+						return [];
+				}
+				const hasIdentity = currentIndex.has("mmsi");
+				const identity = hasIdentity
+					? buildAisRelevantValueIndex(update.values).get("mmsi")
+					: undefined;
+				const expected = ctx.match(
+					/^(?:vessels|atons|shore\.basestations)\.urn:mrn:imo:mmsi:(.+)$/,
+				)?.[1];
+				if (expected && identity != null && identity !== expected) return [];
+				// A self vessel with a UUID can also appear under its MMSI or
+				// a different UUID. Do not retain an alias as a remote target.
+				const contact = hasIdentity ? identity : previous?.get("mmsi")?.value;
+				if (typeof ownMmsi === "string" && (ownMmsi === contact || ownMmsi === expected)) {
+					safeStateByContext.delete(key);
+					return [];
+				}
+				const index = stateForContext(safeStateByContext, key);
+				// A UUID-based context can be reassigned. Never carry a previous
+				// ship's class, dimensions or motion into its replacement.
+				if (
+					hasIdentity &&
+					(parseMmsi(identity) === undefined ||
+						(index.has("mmsi") && indexedFindValue(index, "mmsi") !== identity))
+				)
+					index.clear();
+				// A partial coordinate may not refresh the other half of a cached fix.
+				if (hasPosition) index.delete("navigation.position");
+				applyRelevantValueUpdates(
+					index,
+					update.values,
+					(_path, value) => ({ value, ...timing }),
+					(entry) => entry.value,
+				);
+				if (index.size === 0) safeStateByContext.delete(key);
+
+				// The class marks a base station outside shore.basestations: the
+				// NMEA 0183 parser files message 4 under atons, and releases before
+				// 3.18.0 filed it under vessels.
+				const aisClass = indexedFindValue<string>(index, "sensors.ais.class");
+				const isBaseStation = isBaseStationContext || aisClass === "BASE";
+
+				if (isVessel && !isBaseStation) {
+					const hasStatic = indexHasAnyKeys(currentIndex, staticKeys);
+
+					if (!hasStatic && !hasPosition) {
+						return [];
+					}
+
+					const mmsiValue = indexedFindValue<string>(index, "mmsi");
+
+					if (!mmsiValue || typeof mmsiValue !== "string") {
+						return [];
+					}
+
+					const res: N2KMessage[] = [];
+					if (aisClass === "B") {
+						if (hasPosition) {
+							const positionMessage = generateClassBPosition(mmsiValue, index, nowMs);
+							if (positionMessage) res.push(positionMessage);
+						}
+						if (hasStatic) res.push(...generateClassBStatic(mmsiValue, index));
+						return res;
+					}
+					if (aisClass !== "A") return [];
+					if (hasPosition) {
+						const posMsg = generatePosition(mmsiValue, index, nowMs);
+						if (posMsg) res.push(posMsg);
+					}
+
+					if (hasStatic) {
+						const staticMsg = generateStatic(mmsiValue, index);
+						if (staticMsg) res.push(staticMsg);
+					}
 					return res;
 				}
-				if (aisClass !== "A") return [];
-				if (hasPosition) {
-					const posMsg = generatePosition(mmsiValue, index, nowMs);
-					if (posMsg) res.push(posMsg);
-				}
 
-				if (hasStatic) {
-					const staticMsg = generateStatic(mmsiValue, index);
-					if (staticMsg) res.push(staticMsg);
-				}
-				return res;
-			}
+				if (!hasPosition) return [];
+				// Treat the flags as part of the report. A cached "on position" bit
+				// must never qualify a new fix with missing or malformed flags.
+				if (!isBaseStation && (!currentIndex.has("virtual") || !currentIndex.has("offPosition")))
+					return [];
+				const generate = isBaseStation ? generateBaseStation : generateAtoN;
+				const mmsiValue = indexedFindValue(index, "mmsi");
+				if (!mmsiValue || typeof mmsiValue !== "string") return [];
 
-			const [triggerKeys, generate] = isBaseStation
-				? [baseStationTriggerKeys, generateBaseStation]
-				: [atonTriggerKeys, generateAtoN];
-			if (!indexHasAnyKeys(currentIndex, triggerKeys)) return [];
-			const mmsiValue = indexedFindValue(index, "mmsi");
-			if (!mmsiValue || typeof mmsiValue !== "string") return [];
-
-			const message = generate(
-				mmsiValue,
-				index,
-				nowMs,
-				indexHasAnyKeys(currentIndex, positionKeys),
-			);
-			return message ? [message] : [];
+				const message = generate(mmsiValue, index, nowMs);
+				return message ? [message] : [];
+			});
 		}) as ConversionCallback<[AisDelta]>,
 		tests: [
 			{
@@ -375,11 +438,11 @@ export default function createAisConversion(
 							timeStamp: "Not available",
 							cog: 1.501,
 							sog: 0.05,
-							aisTransceiverInformation: "Channel A VDL reception",
 							heading: 5.6199,
 							rateOfTurn: 0,
 							navStatus: "Under way using engine",
 							specialManeuverIndicator: "Not available",
+							spare18: 0,
 						},
 					},
 					{
@@ -400,9 +463,8 @@ export default function createAisConversion(
 							draft: 4.2,
 							destination: "BALTIMORE",
 							aisVersionIndicator: "ITU-R M.1371-1",
-							dte: "Available",
+							dte: "Not available",
 							reserved: 1,
-							aisTransceiverInformation: "Channel A VDL reception",
 						},
 					},
 				],
@@ -432,13 +494,15 @@ export default function createAisConversion(
 									{
 										path: "",
 										value: {
-											mmsi: "993672085",
+											mmsi: "993672086",
 										},
 									},
 									{
 										path: "sensors.ais.class",
 										value: "ATON",
 									},
+									{ path: "virtual", value: false },
+									{ path: "offPosition", value: false },
 								],
 							},
 						],
@@ -452,7 +516,7 @@ export default function createAisConversion(
 						fields: {
 							messageId: "ATON report",
 							repeatIndicator: "Initial",
-							userId: 993672085,
+							userId: 993672086,
 							longitude: -76.4313882,
 							latitude: 38.5783333,
 							positionAccuracy: "Low",
@@ -462,8 +526,8 @@ export default function createAisConversion(
 							offPositionIndicator: "No",
 							virtualAtonFlag: "No",
 							assignedModeFlag: "Autonomous and continuous",
-							spare: 1,
-							aisTransceiverInformation: "Channel A VDL reception",
+							spare: 0,
+							atonStatus: 0,
 							atonName: "78A",
 						},
 					},
@@ -494,9 +558,11 @@ export default function createAisConversion(
 									},
 									{
 										path: "",
-										value: { mmsi: "993672085" },
+										value: { mmsi: "993672087" },
 									},
 									{ path: "sensors.ais.class", value: "ATON" },
+									{ path: "virtual", value: false },
+									{ path: "offPosition", value: false },
 								],
 							},
 						],
@@ -510,7 +576,7 @@ export default function createAisConversion(
 						fields: {
 							messageId: "ATON report",
 							repeatIndicator: "Initial",
-							userId: 993672085,
+							userId: 993672087,
 							longitude: -76.5,
 							latitude: 38.6,
 							positionAccuracy: "Low",
@@ -520,8 +586,8 @@ export default function createAisConversion(
 							offPositionIndicator: "No",
 							virtualAtonFlag: "No",
 							assignedModeFlag: "Autonomous and continuous",
-							spare: 1,
-							aisTransceiverInformation: "Channel A VDL reception",
+							spare: 0,
+							atonStatus: 0,
 							atonName: "RED-1",
 						},
 					},
@@ -552,8 +618,10 @@ export default function createAisConversion(
 										path: "atonType",
 										value: { id: 14, name: "Beacon, Starboard Hand" },
 									},
-									{ path: "", value: { mmsi: "993672085" } },
+									{ path: "", value: { mmsi: "993672088" } },
 									{ path: "sensors.ais.class", value: "ATON" },
+									{ path: "virtual", value: false },
+									{ path: "offPosition", value: false },
 								],
 							},
 						],
@@ -567,7 +635,7 @@ export default function createAisConversion(
 						fields: {
 							messageId: "ATON report",
 							repeatIndicator: "Initial",
-							userId: 993672085,
+							userId: 993672088,
 							longitude: -76.5,
 							latitude: 38.6,
 							positionAccuracy: "Low",
@@ -577,8 +645,8 @@ export default function createAisConversion(
 							offPositionIndicator: "No",
 							virtualAtonFlag: "No",
 							assignedModeFlag: "Autonomous and continuous",
-							spare: 1,
-							aisTransceiverInformation: "Channel A VDL reception",
+							spare: 0,
+							atonStatus: 0,
 							// 18 chars from the 41-char input: the plugin's
 							// clampString(ATON_NAME_CHARS) caps the value before it
 							// reaches canboatjs.
@@ -614,6 +682,8 @@ export default function createAisConversion(
 									{ path: "sensors.ais.fromBow", value: 9 },
 									{ path: "", value: { mmsi: "993672085" } },
 									{ path: "sensors.ais.class", value: "ATON" },
+									{ path: "virtual", value: false },
+									{ path: "offPosition", value: false },
 								],
 							},
 						],
@@ -635,14 +705,14 @@ export default function createAisConversion(
 							timeStamp: "Not available",
 							lengthDiameter: 12,
 							beamDiameter: 4,
-							positionReferenceFromStarboardEdge: 3,
+							positionReferenceFromStarboardEdge: 1,
 							positionReferenceFromTrueNorthFacingEdge: 9,
 							atonType: "Fixed beacon: starboard hand",
 							offPositionIndicator: "No",
 							virtualAtonFlag: "No",
 							assignedModeFlag: "Autonomous and continuous",
-							spare: 1,
-							aisTransceiverInformation: "Channel A VDL reception",
+							spare: 0,
+							atonStatus: 0,
 							atonName: "DIM",
 						},
 					},
@@ -665,7 +735,7 @@ export default function createAisConversion(
 									},
 									{ path: "navigation.state", value: "anchored" },
 									{ path: "sensors.ais.class", value: "A" },
-									{ path: "", value: { mmsi: "367301250" } },
+									{ path: "", value: { mmsi: "367301251" } },
 								],
 							},
 						],
@@ -679,15 +749,15 @@ export default function createAisConversion(
 						fields: {
 							messageId: "Scheduled Class A position report",
 							repeatIndicator: "Initial",
-							userId: 367301250,
+							userId: 367301251,
 							longitude: -76.4,
 							latitude: 39.0,
 							positionAccuracy: "Low",
 							raim: "not in use",
 							timeStamp: "Not available",
-							aisTransceiverInformation: "Channel A VDL reception",
 							navStatus: "At anchor",
 							specialManeuverIndicator: "Not available",
+							spare18: 0,
 						},
 					},
 				],
@@ -737,9 +807,9 @@ export default function createAisConversion(
 							timeStamp: "Not available",
 							cog: 1.2,
 							sog: 3.4,
-							aisTransceiverInformation: "Channel A VDL reception",
 							heading: 1.1,
 							regionalApplication: 0,
+							regionalApplicationB: 0,
 							unitType: "CS",
 							integratedDisplay: "No",
 							dsc: "No",
@@ -758,7 +828,6 @@ export default function createAisConversion(
 							repeatIndicator: "Initial",
 							userId: 367555111,
 							name: "CLASS B BOAT",
-							aisTransceiverInformation: "Channel A VDL reception",
 						},
 					},
 					{
@@ -773,9 +842,9 @@ export default function createAisConversion(
 							callsign: "WDC1234",
 							length: 10,
 							beam: 3.2,
-							positionReferenceFromStarboard: 1.8,
+							positionReferenceFromStarboard: 1.4,
+							spare13: 0,
 							positionReferenceFromBow: 8,
-							aisTransceiverInformation: "Channel A VDL reception",
 						},
 					},
 				],
@@ -818,8 +887,8 @@ export default function createAisConversion(
 							positionAccuracy: "Low",
 							raim: "not in use",
 							timeStamp: "Not available",
-							aisTransceiverInformation: "Channel A VDL reception",
 							specialManeuverIndicator: "Not available",
+							spare18: 0,
 						},
 					},
 				],
@@ -856,7 +925,8 @@ export default function createAisConversion(
 							{
 								source: { label: "canbus0", type: "NMEA2000" },
 								values: [
-									{ path: "mmsi", value: "367301250" },
+									{ path: "mmsi", value: "367301252" },
+									{ path: "sensors.ais.class", value: "A" },
 									{
 										path: "navigation.position",
 										value: {
@@ -882,7 +952,7 @@ export default function createAisConversion(
 						updates: [
 							{
 								values: [
-									{ path: "", value: { mmsi: "367301250" } },
+									{ path: "", value: { mmsi: "367301253" } },
 									{ path: "sensors.ais.class", value: "A" },
 									{
 										path: "",
@@ -909,14 +979,13 @@ export default function createAisConversion(
 						fields: {
 							messageId: "Static and voyage related data",
 							repeatIndicator: "Initial",
-							userId: 367301250,
+							userId: 367301253,
 							callsign: "CALLSIG",
 							name: "VERY LONG VESSEL NAM",
 							destination: "BALTIMORE INNER HARB",
 							aisVersionIndicator: "ITU-R M.1371-1",
-							dte: "Available",
+							dte: "Not available",
 							reserved: 1,
-							aisTransceiverInformation: "Channel A VDL reception",
 						},
 					},
 				],
@@ -954,7 +1023,6 @@ export default function createAisConversion(
 							latitude: 37.8077,
 							positionAccuracy: "Low",
 							raim: "not in use",
-							aisTransceiverInformation: "Channel A VDL reception",
 							gnssType: "Default: undefined",
 						},
 					},
@@ -991,7 +1059,6 @@ export default function createAisConversion(
 							latitude: 37.7,
 							positionAccuracy: "Low",
 							raim: "not in use",
-							aisTransceiverInformation: "Channel A VDL reception",
 							gnssType: "Default: undefined",
 						},
 					},
@@ -1006,7 +1073,7 @@ function generateClassBPosition(
 	index: AisStateIndex,
 	nowMs: number,
 ): N2KMessage | null {
-	const position = indexedFindValue<Position>(index, "navigation.position");
+	const position = indexedFindFreshValue<Position>(index, "navigation.position", nowMs);
 	const userId = parseMmsi(mmsi);
 	if (
 		userId === undefined ||
@@ -1032,11 +1099,11 @@ function generateClassBPosition(
 			positionAccuracy: "Low",
 			raim: "not in use",
 			timeStamp: aisTimestampForPath(index, "navigation.position"),
-			cog: toFiniteInRange(cog, 0, MAX_AIS_ANGLE_RADIANS),
+			cog: toFiniteInRange(cog, 0, MAX_N2K_ANGLE_UNSIGNED_RADIANS),
 			sog: toFiniteInRange(sog, 0, MAX_AIS_SOG_METERS_PER_SECOND),
-			aisTransceiverInformation: "Channel A VDL reception",
-			heading: toFiniteInRange(heading, 0, MAX_AIS_ANGLE_RADIANS),
+			heading: toFiniteInRange(heading, 0, MAX_N2K_ANGLE_UNSIGNED_RADIANS),
 			regionalApplication: 0,
+			regionalApplicationB: 0,
 			// Signal K identifies only Class B, not the radio subtype or optional
 			// features. Use conservative no-capability defaults instead of the
 			// all-ones bit patterns, which decode as affirmative values.
@@ -1063,10 +1130,10 @@ function generateClassBStatic(mmsi: string, index: AisStateIndex): N2KMessage[] 
 	const beam = toFiniteInRange(beamValue, 0, MAX_AIS_DIMENSION_METERS);
 	const fromCenter = indexedFindValue<number>(index, "sensors.ais.fromCenter");
 	const fromBowValue = indexedFindValue<number>(index, "sensors.ais.fromBow");
-	const fromBow = toFiniteInRange(fromBowValue, 0, MAX_AIS_DIMENSION_METERS);
+	const fromBow = toFiniteInRange(fromBowValue, 0, length ?? MAX_AIS_DIMENSION_METERS);
 	const starboardValue = starboardOffset(beam, fromCenter);
 	const fromStarboard = toFiniteInRange(starboardValue, 0, MAX_AIS_DIMENSION_METERS);
-	const shipType = Number.isInteger(typeObj?.id) ? toFiniteInRange(typeObj?.id, 0, 252) : undefined;
+	const shipType = validShipType(typeObj?.id);
 	const messages: N2KMessage[] = [];
 	if (typeof name === "string" && name !== "") {
 		messages.push({
@@ -1077,8 +1144,7 @@ function generateClassBStatic(mmsi: string, index: AisStateIndex): N2KMessage[] 
 				messageId: "Static data report",
 				repeatIndicator: "Initial",
 				userId,
-				name: clampString(name, AIS_NAME_CHARS),
-				aisTransceiverInformation: "Channel A VDL reception",
+				name: fixedAisText(name, AIS_NAME_CHARS),
 			},
 		});
 	}
@@ -1095,16 +1161,16 @@ function generateClassBStatic(mmsi: string, index: AisStateIndex): N2KMessage[] 
 			pgn: 129810,
 			dst: N2K_BROADCAST_DST,
 			fields: {
+				spare13: 0,
 				messageId: "Static data report",
 				repeatIndicator: "Initial",
 				userId,
 				typeOfShip: shipType,
-				callsign: clampString(callsign, AIS_CALLSIGN_CHARS),
+				callsign: fixedAisText(callsign, AIS_CALLSIGN_CHARS),
 				length,
 				beam,
 				positionReferenceFromStarboard: fromStarboard,
 				positionReferenceFromBow: fromBow,
-				aisTransceiverInformation: "Channel A VDL reception",
 			},
 		});
 	}
@@ -1123,9 +1189,9 @@ function generateStatic(mmsi: string, index: AisStateIndex): N2KMessage | null {
 	const validBeam = toFiniteInRange(beam, 0, MAX_AIS_DIMENSION_METERS);
 	const fromCenter = indexedFindValue<number>(index, "sensors.ais.fromCenter");
 	const fromBow = indexedFindValue<number>(index, "sensors.ais.fromBow");
-	const validFromBow = toFiniteInRange(fromBow, 0, MAX_AIS_DIMENSION_METERS);
-	const draftObj = indexedFindValue<{ maximum?: number }>(index, "design.draft");
-	const draft = draftObj?.maximum;
+	const validFromBow = toFiniteInRange(fromBow, 0, validLength ?? MAX_AIS_DIMENSION_METERS);
+	const draftObj = indexedFindValue<{ current?: number; maximum?: number }>(index, "design.draft");
+	const draft = draftObj?.current ?? draftObj?.maximum;
 	const validDraft = toFiniteInRange(draft, 0, MAX_AIS_DRAFT_METERS);
 	const dest = indexedFindValue<string>(index, "navigation.destination.commonName");
 	const imoNumber = parseImo(indexedFindValue<string>(index, "registrations.imo"));
@@ -1148,24 +1214,23 @@ function generateStatic(mmsi: string, index: AisStateIndex): N2KMessage | null {
 			repeatIndicator: "Initial",
 			userId: mmsiNumber,
 			imoNumber,
-			callsign: clampString(callsign, AIS_CALLSIGN_CHARS),
-			name: clampString(name, AIS_NAME_CHARS),
-			typeOfShip: Number.isInteger(type) ? toFiniteInRange(type, 0, 252) : undefined,
+			callsign: fixedAisText(callsign, AIS_CALLSIGN_CHARS),
+			name: fixedAisText(name, AIS_NAME_CHARS),
+			typeOfShip: validShipType(type),
 			length: validLength,
 			beam: validBeam,
 			positionReferenceFromStarboard: fromStarboard,
 			positionReferenceFromBow: validFromBow,
 			draft: validDraft,
-			destination: clampString(dest, AIS_DESTINATION_CHARS),
+			destination: fixedAisText(dest, AIS_DESTINATION_CHARS),
 			aisVersionIndicator: "ITU-R M.1371-1",
-			dte: "Available",
-			aisTransceiverInformation: "Channel A VDL reception",
+			dte: "Not available",
 		},
 	};
 }
 
 function generatePosition(mmsi: string, index: AisStateIndex, nowMs: number): N2KMessage | null {
-	const position = indexedFindValue<Position>(index, "navigation.position");
+	const position = indexedFindFreshValue<Position>(index, "navigation.position", nowMs);
 
 	if (!position || !isValidLatitude(position.latitude) || !isValidLongitude(position.longitude)) {
 		return null;
@@ -1177,7 +1242,10 @@ function generatePosition(mmsi: string, index: AisStateIndex, nowMs: number): N2
 	const rot = indexedFindFreshValue<number>(index, "navigation.rateOfTurn", nowMs);
 	const state = indexedFindFreshValue<string>(index, "navigation.state", nowMs);
 
-	const mappedStatus = state ? AIS_NAV_STATUS_BY_SIGNAL_K_STATE[state] : undefined;
+	const mappedStatus =
+		state && Object.hasOwn(AIS_NAV_STATUS_BY_SIGNAL_K_STATE, state)
+			? AIS_NAV_STATUS_BY_SIGNAL_K_STATE[state]
+			: undefined;
 	const status = mappedStatus ?? NAV_STATUS_NOT_DEFINED;
 
 	// Received AIS COG/heading: drop an out-of-range value rather than wrap it
@@ -1185,8 +1253,8 @@ function generatePosition(mmsi: string, index: AisStateIndex, nowMs: number): N2
 	// as "not available" on the MFD, not as a plausible-but-wrong heading.
 	// (aisExtended.ts wraps the same fields because those are own-vessel sensor
 	// values, which can legitimately sit a hair outside [0, 2pi).)
-	const validCog = toFiniteInRange(cog, 0, MAX_AIS_ANGLE_RADIANS);
-	const validHeading = toFiniteInRange(heading, 0, MAX_AIS_ANGLE_RADIANS);
+	const validCog = toFiniteInRange(cog, 0, MAX_N2K_ANGLE_UNSIGNED_RADIANS);
+	const validHeading = toFiniteInRange(heading, 0, MAX_N2K_ANGLE_UNSIGNED_RADIANS);
 	// Guard sog/rot like cog/heading: a NaN or Infinity from a flaky provider
 	// must not reach the encoder.
 	const validSog = toFiniteInRange(sog, 0, MAX_AIS_SOG_METERS_PER_SECOND);
@@ -1214,39 +1282,25 @@ function generatePosition(mmsi: string, index: AisStateIndex, nowMs: number): N2
 			timeStamp: aisTimestampForPath(index, "navigation.position"),
 			cog: validCog,
 			sog: validSog,
-			aisTransceiverInformation: "Channel A VDL reception",
 			heading: validHeading,
 			rateOfTurn: validRot,
 			navStatus: status,
 			specialManeuverIndicator: "Not available",
+			spare18: 0,
 		},
 	};
 }
 
 /** The cached position when it is fresh and a valid coordinate, else null. */
-function freshValidPosition(
-	index: AisStateIndex,
-	nowMs: number,
-	positionIsCurrent: boolean,
-): Position | null {
-	const position = indexedFindFreshValue<Position>(
-		index,
-		"navigation.position",
-		nowMs,
-		positionIsCurrent,
-	);
+function freshValidPosition(index: AisStateIndex, nowMs: number): Position | null {
+	const position = indexedFindFreshValue<Position>(index, "navigation.position", nowMs);
 	return position && isValidLatitude(position.latitude) && isValidLongitude(position.longitude)
 		? position
 		: null;
 }
 
-function generateAtoN(
-	mmsi: string,
-	index: AisStateIndex,
-	nowMs: number,
-	positionIsCurrent: boolean,
-): N2KMessage | null {
-	const position = freshValidPosition(index, nowMs, positionIsCurrent);
+function generateAtoN(mmsi: string, index: AisStateIndex, nowMs: number): N2KMessage | null {
+	const position = freshValidPosition(index, nowMs);
 	if (!position) return null;
 
 	const name = indexedFindValue<string>(index, "name");
@@ -1268,18 +1322,20 @@ function generateAtoN(
 	// canboatjs round-trips plain SI meters, so pass fromBow unscaled to match
 	// the sibling geometry fields (lengthDiameter, beamDiameter,
 	// positionReferenceFromStarboardEdge), which are all the same spec.
-	const fromBowMeters = toFiniteInRange(fromBow, 0, MAX_AIS_DIMENSION_METERS);
+	const fromBowMeters = toFiniteInRange(fromBow, 0, validLength ?? MAX_AIS_DIMENSION_METERS);
 	const mmsiNumber = parseMmsi(mmsi);
 	if (mmsiNumber === undefined) return null;
 
-	// SK atons.* contexts publish atonType.id as the canonical AIS Message
-	// 21 type code (0..31), aligned with canboat's ATON_TYPE lookup. atonType
-	// is a 5-bit field. Invalid values become 0 ("not specified") rather than
-	// being clamped to a different, real aid type.
+	const virtual = indexedFindFreshValue<boolean>(index, "virtual", nowMs);
+	const offPosition = indexedFindFreshValue<boolean>(index, "offPosition", nowMs);
+	// A missing bit encodes as 1. Neither Boolean has an unavailable value.
+	if (virtual === undefined || offPosition === undefined) return null;
+	// Invalid 5-bit type IDs become 0 ("not specified").
 	const atonTypeObj = indexedFindValue<{ id?: number }>(index, "atonType");
 	const atonTypeId = atonTypeObj?.id;
 	const atonType = Number.isInteger(atonTypeId) ? (toFiniteInRange(atonTypeId, 0, 31) ?? 0) : 0;
 
+	const noDimensions = virtual || atonType === 1;
 	return {
 		prio: N2K_DEFAULT_PRIORITY,
 		pgn: 129041,
@@ -1293,17 +1349,17 @@ function generateAtoN(
 			positionAccuracy: "Low",
 			raim: "not in use",
 			timeStamp: aisTimestampForPath(index, "navigation.position"),
-			aisTransceiverInformation: "Channel A VDL reception",
-			lengthDiameter: validLength,
-			beamDiameter: validBeam,
-			positionReferenceFromStarboardEdge: fromStarboard,
-			positionReferenceFromTrueNorthFacingEdge: fromBowMeters,
+			lengthDiameter: noDimensions ? 0 : validLength,
+			beamDiameter: noDimensions ? 0 : validBeam,
+			positionReferenceFromStarboardEdge: noDimensions ? 0 : fromStarboard,
+			positionReferenceFromTrueNorthFacingEdge: noDimensions ? 0 : fromBowMeters,
 			atonType,
-			offPositionIndicator: "No",
-			virtualAtonFlag: "No",
+			offPositionIndicator: offPosition ? "Yes" : "No",
+			virtualAtonFlag: virtual ? "Yes" : "No",
 			assignedModeFlag: "Autonomous and continuous",
-			spare: 1,
-			atonName: clampString(name, ATON_NAME_CHARS),
+			spare: 0,
+			atonStatus: 0,
+			atonName: clampString(name, ATON_NAME_CHARS)?.replace(/[^ -~]/g, "?"),
 		},
 	};
 }
@@ -1312,18 +1368,13 @@ function generateAtoN(
 // only its position, and the reception timestamp is this server's clock, not
 // the station's, so both fields go out as not available rather than as a time
 // a receiver might trust.
-function generateBaseStation(
-	mmsi: string,
-	index: AisStateIndex,
-	nowMs: number,
-	positionIsCurrent: boolean,
-): N2KMessage | null {
-	const position = freshValidPosition(index, nowMs, positionIsCurrent);
+function generateBaseStation(mmsi: string, index: AisStateIndex, nowMs: number): N2KMessage | null {
+	const position = freshValidPosition(index, nowMs);
 	const userId = parseMmsi(mmsi);
 	if (userId === undefined || !position) return null;
 
 	return {
-		prio: N2K_DEFAULT_PRIORITY,
+		prio: 7,
 		pgn: 129793,
 		dst: N2K_BROADCAST_DST,
 		fields: {
@@ -1334,7 +1385,6 @@ function generateBaseStation(
 			latitude: position.latitude,
 			positionAccuracy: "Low",
 			raim: "not in use",
-			aisTransceiverInformation: "Channel A VDL reception",
 			gnssType: "Default: undefined",
 		},
 	};
@@ -1362,6 +1412,9 @@ function normalizeAisRelevantValue(path: string, value: unknown): unknown | unde
 	}
 
 	switch (path) {
+		case "virtual":
+		case "offPosition":
+			return typeof value === "boolean" ? value : undefined;
 		case "mmsi":
 			return typeof value === "string" && value.length <= 9 ? value : undefined;
 		case "sensors.ais.class":
@@ -1490,33 +1543,18 @@ function parseUpdateTimestamp(
 	timestamp: unknown,
 	nowMs: number,
 ): { updatedAtMs: number; sourceTimestampMs?: number } {
-	if (typeof timestamp !== "string" || !SIGNAL_K_UTC_TIMESTAMP.test(timestamp)) {
-		return { updatedAtMs: nowMs };
-	}
+	if (typeof timestamp !== "string") return { updatedAtMs: nowMs };
 	const parsedMs = Date.parse(timestamp);
-	if (
-		!Number.isFinite(parsedMs) ||
-		parsedMs < 0 ||
-		new Date(parsedMs).toISOString().slice(0, 19) !== timestamp.slice(0, 19) ||
-		parsedMs > nowMs + MAX_AIS_TIMESTAMP_FUTURE_SKEW_MS
-	) {
+	if (!Number.isFinite(parsedMs) || parsedMs > nowMs + MAX_AIS_TIMESTAMP_FUTURE_SKEW_MS)
 		return { updatedAtMs: nowMs };
-	}
+	// Use offset timestamps for ordering and age. Only a canonical UTC
+	// timestamp can supply the AIS second.
+	if (
+		!SIGNAL_K_UTC_TIMESTAMP.test(timestamp) ||
+		new Date(parsedMs).toISOString().slice(0, 19) !== timestamp.slice(0, 19)
+	)
+		return { updatedAtMs: parsedMs };
 	return { updatedAtMs: parsedMs, sourceTimestampMs: parsedMs };
-}
-
-/** Apply one safe delta to a source-aware per-context state index. */
-function applyDeltaToState(index: AisStateIndex, delta: AisDelta, nowMs: number): void {
-	for (const update of delta.updates ?? []) {
-		if (!Array.isArray(update.values)) continue;
-		const timing = parseUpdateTimestamp(update.timestamp, nowMs);
-		applyRelevantValueUpdates(
-			index,
-			update.values,
-			(_path, value) => ({ value, ...timing }),
-			(entry) => entry.value,
-		);
-	}
 }
 
 function stateForContext(states: Map<string, AisStateIndex>, context: string): AisStateIndex {
@@ -1593,11 +1631,10 @@ function indexedFindFreshValue<T = unknown>(
 	index: AisStateIndex,
 	path: string,
 	nowMs: number,
-	currentDeltaValue = false,
 ): T | undefined {
 	const entry = index.get(path);
 	if (!entry) return undefined;
-	if (!currentDeltaValue && nowMs - entry.updatedAtMs > AIS_DYNAMIC_FRESHNESS_MS) {
+	if (nowMs - entry.updatedAtMs > AIS_DYNAMIC_FRESHNESS_MS) {
 		return undefined;
 	}
 	return entry.value as T;

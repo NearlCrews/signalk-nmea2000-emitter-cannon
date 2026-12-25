@@ -214,7 +214,7 @@ describe("migrateLegacyConfig", () => {
 			});
 		});
 
-		it("drops non-string source values when normalizing a nested entry", () => {
+		it("retains invalid source paths for validation when normalizing a nested entry", () => {
 			const out = migrateLegacyConfig({
 				conversions: {
 					WIND: {
@@ -225,7 +225,10 @@ describe("migrateLegacyConfig", () => {
 					},
 				},
 			});
-			expect(out.conversions.WIND?.sources).toEqual({ angle: "gps1" });
+			expect(out.conversions.WIND?.sources).toEqual({
+				angle: "gps1",
+				speed: "<invalid publisher>",
+			});
 		});
 
 		it("preserves the advisor block when normalizing a nested config", () => {

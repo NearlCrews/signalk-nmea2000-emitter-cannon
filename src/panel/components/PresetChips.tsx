@@ -2,12 +2,11 @@ import type * as React from "react";
 import { useEffect, useMemo, useState } from "react";
 import { Button, Cluster, formatCount, Stack, StatusIndicator } from "signalk-nearlcrews-ui";
 import type { ConversionMetadata } from "../../api/types.js";
-import { type PresetTag, PresetTags } from "../../config/enums";
+import { type PresetTag, PresetTags, requiresIndividualOptIn } from "../../config/enums";
 
 const LABELS: Record<PresetTag, string> = {
 	"basic-nav": "Basic navigation",
 	"engine-set": "Engine set",
-	"full-ais": "Full AIS",
 	environmental: "Environmental",
 	raymarine: "Raymarine",
 };
@@ -30,6 +29,7 @@ export default function PresetChips({ onApply, meta }: Props): React.ReactElemen
 		const counts = {} as Record<PresetTag, number>;
 		for (const p of PresetTags) counts[p] = 0;
 		for (const m of meta) {
+			if (requiresIndividualOptIn(m.key)) continue;
 			for (const p of m.presets) counts[p]++;
 		}
 		return counts;

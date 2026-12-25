@@ -171,11 +171,11 @@ if (/^ {4}tags:/m.test(pluginCi) || pluginCi.includes("enable-signalk-integratio
 // registry publishes the per-platform results of the run on the release commit.
 if (
 	!pluginCi.includes(
-		`node-versions: \${{ github.event_name == 'pull_request' && '["22"]' || '["22", "24"]' }}`,
+		`node-versions: \${{ github.event_name == 'pull_request' && '["22"]' || '["22", "24", "26"]' }}`,
 	)
 ) {
 	failures.push(
-		"plugin-ci.yml must run Node 22 and 24 everywhere but on pull requests, which run Node 22.",
+		"plugin-ci.yml must run Node 22, 24, and 26 everywhere but on pull requests, which run Node 22.",
 	);
 }
 
@@ -184,7 +184,7 @@ for (const expected of [
 	"--provenance --access public",
 	"name: npm-package",
 	"needs: build",
-	"npm@12.0.2",
+	"npm@12.2.3",
 	"pack:release",
 	"Verify registry source commit",
 	"gitHead",

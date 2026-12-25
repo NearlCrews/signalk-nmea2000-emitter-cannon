@@ -247,6 +247,8 @@ describe("AIS cached-data freshness", () => {
 						values: [
 							{ path: "", value: { mmsi: "993672085", name: "AtoN" } },
 							{ path: "atonType", value: { id: 14 } },
+							{ path: "virtual", value: false },
+							{ path: "offPosition", value: false },
 							{ path: "navigation.position", value: position },
 						],
 					},
@@ -267,8 +269,7 @@ describe("AIS cached-data freshness", () => {
 			}),
 		).toEqual([]);
 
-		// A position carried by the current delta is an explicit new report and
-		// always triggers, even when its source timestamp says the fix is old.
+		// Neither an old source timestamp nor expired one-bit flags can revive the report.
 		expect(
 			await invoke(conversion, {
 				context,
@@ -279,7 +280,29 @@ describe("AIS cached-data freshness", () => {
 					},
 				],
 			}),
-		).toMatchObject([{ pgn: 129041, fields: { longitude: position.longitude } }]);
+		).toEqual([]);
+		expect(
+			await invoke(conversion, {
+				context,
+				updates: [{ values: [{ path: "navigation.position", value: position }] }],
+			}),
+		).toEqual([]);
+		expect(
+			await invoke(conversion, {
+				context,
+				updates: [
+					{
+						values: [
+							{ path: "navigation.position", value: position },
+							{ path: "virtual", value: true },
+							{ path: "offPosition", value: false },
+						],
+					},
+				],
+			}),
+		).toMatchObject([
+			{ pgn: 129041, fields: { longitude: position.longitude, virtualAtonFlag: "Yes" } },
+		]);
 	});
 
 	it("omits stale vessel kinematics from a current position report", async () => {
@@ -313,9 +336,7 @@ describe("AIS cached-data freshness", () => {
 			context,
 			updates: [
 				{
-					// Current-delta position is authoritative for triggering even when
-					// the producer supplies an old, but otherwise valid, timestamp.
-					timestamp: "2026-07-31T12:00:00.000Z",
+					timestamp: new Date().toISOString(),
 					values: [
 						{
 							path: "navigation.position",
@@ -330,7 +351,7 @@ describe("AIS cached-data freshness", () => {
 		expect(output[0]?.fields).toMatchObject({
 			longitude: -76.39,
 			latitude: 39.12,
-			timeStamp: 0,
+			timeStamp: new Date().getUTCSeconds(),
 			navStatus: 15,
 		});
 		expect(output[0]?.fields.cog).toBeUndefined();
@@ -399,6 +420,7 @@ describe("Signal K navigation.state to Canboat NAV_STATUS", () => {
 		["Reserved for future amendment of Navigational Status for HSC", 9],
 		["Reserved for future amendment of Navigational Status for WIG", 10],
 		["vendor-specific future state", 15],
+		["constructor", 15],
 	] as const)("emits %s as NAV_STATUS %i", async (state, expected) => {
 		const conversion = createAisConversion(appForAis(), plugin);
 		const output = await invoke(conversion, {
@@ -490,5 +512,100 @@ describe("AIS base stations from older NMEA 0183 parsers", () => {
 		});
 
 		expect(output.map(({ pgn }) => pgn)).toEqual([129793]);
+	});
+});
+
+describe("AIS identity and fix isolation", () => {
+	const context = "vessels.urn:mrn:imo:mmsi:367301250";
+	const position = { path: "navigation.position", value: { longitude: -76, latitude: 39 } };
+	const identity = { path: "", value: { mmsi: "367301250" } };
+	const other = { path: "mmsi", value: "367302121" };
+	const classA = { path: "sensors.ais.class", value: "A" };
+	const classB = { path: "sensors.ais.class", value: "B" };
+	const motion = { path: "navigation.speedOverGround", value: 4 };
+	function report(values: unknown[], talker = "AI", timestamp?: string) {
+		return {
+			context,
+			updates: [{ source: { label: "mux", type: "NMEA0183", talker }, values, timestamp }],
+		};
+	}
+	it("isolates NMEA 0183 talkers on a shared multiplexer", async () => {
+		const c = createAisConversion(appForAis(), plugin);
+		expect(await invoke(c, report([identity, classA]))).toEqual([]);
+		expect(await invoke(c, report([position], "AB"))).toEqual([]);
+		expect(await invoke(c, report([position]))).toMatchObject([
+			{ pgn: 129038, fields: { userId: 367301250 } },
+		]);
+	});
+	it("suppresses own MMSI aliases even when the server uses a UUID", async () => {
+		const host = appForAis();
+		let own = "367302121";
+		const c = createAisConversion(
+			{
+				...host,
+				selfId: "urn:mrn:signalk:uuid:11111111-2222-3333-4444-555555555555",
+				getSelfPath: (path: string) => (path === "mmsi" ? own : undefined),
+			} as SignalKApp,
+			plugin,
+		);
+		for (const alias of [
+			"vessels.urn:mrn:imo:mmsi:367302121",
+			"vessels.urn:mrn:signalk:uuid:bbbbbbbb-1111-2222-3333-123456789abc",
+		]) {
+			expect(await invoke(c, { ...report([other, classA, position]), context: alias })).toEqual([]);
+		}
+		expect(await invoke(c, report([identity, classA, position]))).toHaveLength(1);
+		own = "367301250";
+		expect(await invoke(c, report([position]))).toEqual([]);
+	});
+	it("ignores a delayed speed update both before and after the first fix", async () => {
+		vi.useFakeTimers();
+		vi.setSystemTime(new Date("2026-12-25T05:30:40Z"));
+		for (const initial of [
+			[identity, classA, motion],
+			[identity, classA, position, motion],
+		]) {
+			const c = createAisConversion(appForAis(), plugin);
+			await invoke(c, report(initial, "AI", "2026-12-25T05:30:30Z"));
+			await invoke(c, report([{ ...motion, value: 35 }], "AI", "2026-12-25T05:28:30Z"));
+			const next = await invoke(c, report([position], "AI", "2026-12-25T05:30:31Z"));
+			expect(next).toMatchObject([{ pgn: 129038, fields: { sog: 4 } }]);
+		}
+	});
+	it("rejects mismatched canonical MMSIs before mutating class or movement", async () => {
+		const c = createAisConversion(appForAis(), plugin);
+		await invoke(c, report([identity, classA]));
+		expect(await invoke(c, report([other, classB, position, motion]))).toEqual([]);
+		const next = await invoke(c, report([position]));
+		expect(next).toMatchObject([{ pgn: 129038, fields: { userId: 367301250 } }]);
+		expect(next[0]?.fields.sog).toBeUndefined();
+	});
+	it("discards old class and movement when a UUID is reassigned", async () => {
+		const c = createAisConversion(appForAis(), plugin);
+		const uuid = (values: unknown[]) => ({
+			...report(values),
+			context: "vessels.urn:mrn:signalk:uuid:aaaabbbb-1111-2222-3333-123456789abc",
+		});
+		await invoke(c, uuid([identity, classA, motion]));
+		expect(await invoke(c, uuid([other, position]))).toEqual([]);
+		const next = await invoke(c, uuid([classB, position]));
+		expect(next).toMatchObject([{ pgn: 129039, fields: { userId: 367302121 } }]);
+		expect(next[0]?.fields.sog).toBeUndefined();
+	});
+	it("rejects expired offset timestamps and out-of-order fixes before using their values", async () => {
+		vi.useFakeTimers();
+		vi.setSystemTime(new Date("2026-12-25T05:30:40Z"));
+		const c = createAisConversion(appForAis(), plugin);
+		const fix = (timestamp: string) =>
+			report([identity, classB, position, motion], "AI", timestamp);
+		expect(await invoke(c, fix("2020-01-01T12:34:56+00:00"))).toEqual([]);
+		expect(
+			await invoke(c, report([identity, classA, position], "AI", "2026-12-25T05:30:30Z")),
+		).toMatchObject([{ pgn: 129038 }]);
+		expect(await invoke(c, fix("2026-12-25T05:28:30Z"))).toEqual([]);
+		expect(await invoke(c, fix("2026-12-25T06:29:30+01:00"))).toEqual([]);
+		const next = await invoke(c, report([position], "AI", "2026-12-25T05:30:35Z"));
+		expect(next).toMatchObject([{ pgn: 129038, fields: { timeStamp: 35 } }]);
+		expect(next[0]?.fields.sog).toBeUndefined();
 	});
 });

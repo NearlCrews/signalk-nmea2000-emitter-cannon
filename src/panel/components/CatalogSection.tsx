@@ -14,6 +14,7 @@ interface Props {
 	errorCount?: number;
 	// Bulk-toggle handlers. When both are provided, Enable all and Disable all
 	// buttons appear in the section header beside the toggle.
+	individualOptIn?: boolean;
 	onEnableAll?: () => void;
 	onDisableAll?: () => void;
 }
@@ -33,6 +34,7 @@ export default function CatalogSection({
 	onOpenChange,
 	children,
 	errorCount,
+	individualOptIn,
 	onEnableAll,
 	onDisableAll,
 }: Props): React.ReactElement {
@@ -46,15 +48,17 @@ export default function CatalogSection({
 	const actions =
 		onEnableAll && onDisableAll ? (
 			<>
-				<Button
-					size="compact"
-					onClick={() => {
-						onEnableAll();
-						say(`Enabled ${formatCount(count, "conversion")} in ${title}.`);
-					}}
-				>
-					Enable all
-				</Button>
+				{individualOptIn ? null : (
+					<Button
+						size="compact"
+						onClick={() => {
+							onEnableAll();
+							say(`Enabled ${formatCount(count, "conversion")} in ${title}.`);
+						}}
+					>
+						Enable all
+					</Button>
+				)}
 				<Button
 					size="compact"
 					onClick={() => {

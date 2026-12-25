@@ -2,13 +2,23 @@ import type { ConversionCategory, PresetTag, VendorId } from "../config/enums.js
 import type { ApplyDecision, PendingReviewResult, ReviewResult } from "../recommendation/types.js";
 
 export interface StatusSnapshot {
+	output?: {
+		dryRun: boolean;
+		attempted: number;
+		accepted: number;
+		rejected: number;
+		failed: number;
+		previewed: number;
+		messagesPerSecond: number;
+		estimatedBusPercent: number;
+		preview?: { pgn: number; prio: number; dst: number; fields: string[]; at: number };
+	};
 	pluginRunning: boolean;
 	nmea2000Ready: boolean;
 	/**
 	 * False once a run of consecutive PGN writes found no listener on the
-	 * `nmea2000JsonOut` event, which is what a disabled or torn-down NMEA 2000
-	 * connection looks like to the plugin. True means the last write reached a
-	 * listener, not that the frame reached the physical CAN bus.
+	 * output event. A diagnostic listener alone can keep this flag true.
+	 * It cannot confirm provider or physical bus delivery.
 	 */
 	busWriterAttached: boolean;
 	enabledCount: number;
@@ -28,6 +38,9 @@ export interface PerConversionStatus {
 	/** Signal K paths required by this runtime conversion or mapping row. */
 	inputPaths?: string[];
 	/** Milliseconds since each required stream input path was last observed. */
+	publishers?: Record<string, string>;
+	conflictingPaths?: string[];
+	inputPathTimestamps?: Record<string, number>;
 	inputPathLastSeenMs?: Record<string, number>;
 	/** Previously observed finite-timeout inputs that have now exceeded their freshness limit. */
 	staleInputPaths?: string[];

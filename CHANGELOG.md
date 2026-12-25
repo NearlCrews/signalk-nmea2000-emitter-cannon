@@ -7,6 +7,15 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- Dry run, per-source timestamps, publisher conflicts, output counters and
+  estimated plugin traffic in Status.
+- Receiver profiles with separate receive and transmit evidence, including
+  corrected Furuno TZT X alert and FI-70 GNSS, pressure and speed listings.
+- Engine alarm mapping for 24 status bits, GNS fix handling and an opt-in
+  SI adapter for testing canboatjs 4 providers.
+- Independent payload fixtures and simulated transport checks for all 64
+  PGNs, with installed and upstream definition checks.
+
 - COG and SOG (PGN 129026) can hold the last valid course when the receiver
   leaves it empty below 2 knots. A Garmin GMI 20 was reported to treat a missing
   course as a lost GPS and to flash the position on a moored boat. Off by
@@ -20,8 +29,12 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
-- The configuration panel uses signalk-nearlcrews-ui 0.14.2 with React Aria
-  3.53.1 and React Aria Components 1.22.1.
+- AIS and DSC require individual selection. Existing enabled conversions
+  remain enabled. Direct distress events require a single publisher update.
+- PGN 129793 uses raw output to preserve all 27 bytes. Check the provider.
+- Updated npm to 12.2.3, webpack to 5.114.3 and webpack-cli to 7.3.4.
+
+- The configuration panel uses signalk-nearlcrews-ui 0.15.0.
 - Notifications (PGNs 126983 and 126985) no longer write the alert ID they
   assign, or the alert type, category, and system, back into the Signal K
   notification. The IDs on the NMEA 2000 network are unchanged.
@@ -32,10 +45,21 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   request runs.
 - ESLint, typescript-eslint, markdownlint, and Vite move to releases without
   open security advisories. All of them are development tools.
-- webpack is held at 5.113 until a `signalk-nearlcrews-ui` release reads bundles
-  built with 5.114.
 
 ### Fixed
+
+- GPS no longer replays stale positions. Correlate GNSS quality and SIDs by
+  receiver and epoch, retain exact 1 Hz fixes and handle altitude and null
+  satellites. Adapted the sequence work in [#58](https://github.com/NearlCrews/signalk-nmea2000-emitter-cannon/pull/58)
+  by sirlanz (Innology, commit `2042f88`).
+- Preserve depth offset direction and publisher. Expire dynamic measurements
+  and route samples, and prevent continuous input from starving output.
+- Respect AtoN flags, avoid unsubstantiated SAR accuracy and RAIM, validate
+  geometry and safety text, and suppress duplicate or out-of-order events.
+- Reject invalid publisher pins, duplicate mappings, unknown display groups
+  and unsafe timer intervals. Cancel stale scheduled configuration writes.
+- Exclude failed and rejected output from successful host statistics. Check
+  manufacturer variants and repeating rows independently.
 
 - An alarm converted to NMEA 2000 no longer stays active in Signal K after its
   source clears it. The plugin had published its own copy of the notification to

@@ -1,14 +1,16 @@
-import { readdirSync } from "node:fs";
+import { appendFileSync, readdirSync } from "node:fs";
 import { FromPgn, pgnToActisenseSerialFormat } from "@canboat/canboatjs";
 import { beforeEach, describe, expect, it } from "vitest";
 import { PGN_SUMMARIES } from "../api/pgnSummaries.js";
 import { N2K_BROADCAST_DST, N2K_DEFAULT_PRIORITY } from "../constants.js";
 import { createConversionModules } from "../conversions/index.js";
 import type { ConversionModule, SignalKApp } from "../types/index.js";
+import { encodeBaseStation } from "../utils/aisUtils.js";
 import { cleanN2KMessage, validateN2KMessage } from "../utils/messageUtils.js";
 import { isDefined } from "../utils/pathUtils.js";
 import { withCanonicalPgnPriority } from "../utils/pgnPriorities.js";
 import { extractPgnsFromTitle } from "../utils/pgnUtils.js";
+import { compareServerEncoding } from "./encoderComparison.js";
 import { validateN2KMessageStrict } from "./strictValidation.js";
 import { mockPlugin } from "./testPlugin.js";
 
@@ -207,15 +209,30 @@ describe("Conversion modules", () => {
 										const wirePgn = withCanonicalPgnPriority(pgn);
 										// canboatjs accepts plain PGN JSON at runtime, but its declaration
 										// exposes only the generated PGN class hierarchy.
-										const encoded = pgnToActisenseSerialFormat(
-											wirePgn as unknown as Parameters<typeof pgnToActisenseSerialFormat>[0],
-										);
+										const encoded =
+											wirePgn.pgn === 129793
+												? encodeBaseStation(wirePgn)
+												: pgnToActisenseSerialFormat(
+														wirePgn as unknown as Parameters<typeof pgnToActisenseSerialFormat>[0],
+													);
 										expect(encoded).toBeTruthy();
 
 										if (!encoded) {
 											throw new Error("Failed to encode N2K message");
 										}
 
+										if (process.env.N2K_CAPTURE)
+											appendFileSync(
+												process.env.N2K_CAPTURE,
+												`${JSON.stringify({ wirePgn, encoded })}\n`,
+											);
+										const parts = encoded.split(",");
+										const len = Number(parts[5]);
+										expect(len).toBe(parts.length - 6);
+										expect(len).toBeLessThanOrEqual(223);
+										expect(Number(parts[4])).toBe(wirePgn.dst);
+										expect(Number(parts[1])).toBe(wirePgn.prio);
+										compareServerEncoding(wirePgn, Buffer.from(parts.slice(6).join(""), "hex"));
 										const parsed = parser.parseString(encoded);
 										expect(parsed).toBeTruthy();
 

@@ -142,6 +142,7 @@ export const SLOW_DATA_TIMEOUT_MS = 60000;
 // before forecast wind expires, while still removing it after the producer
 // stops. Live masthead and heading inputs retain the 10-second default.
 export const WEATHER_DATA_TIMEOUT_MS = 125000;
+export const MAX_RESEND_SECONDS = Math.floor(0x7fffffff / 1000);
 export const DEFAULT_GLOBAL_RESEND_SECONDS = 5;
 // Emit cadence for "static" PGNs (PGN 127498 engine identity). 60s keeps the
 // value present on the bus for MFDs that drop entries after a few minutes of

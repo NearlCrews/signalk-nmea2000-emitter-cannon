@@ -1,5 +1,6 @@
 import type { ConversionMetadata } from "../api/types.js";
 import { emptyConversionConfig } from "../config/defaults.js";
+import { requiresIndividualOptIn } from "../config/enums.js";
 import type { ConversionConfig, ConversionMap } from "../config/schema.js";
 import { COMPETING_WIND_PRODUCERS, competingWindProducers } from "../config/windConflicts.js";
 import { recommend } from "../recommendation/recommender.js";
@@ -108,7 +109,8 @@ function applicableDecision(
 	}
 	const metadata = metadataByKey.get(value.optionKey);
 	const action = applicableAction(value.action);
-	if (!metadata || !action) return null;
+	if (!metadata || !action || (action === "enable" && requiresIndividualOptIn(value.optionKey)))
+		return null;
 
 	if (action !== "clear-source") {
 		return value.clearSources === undefined && value.clearSourcePaths === undefined
@@ -179,13 +181,22 @@ export class Advisor {
 	constructor(private readonly deps: AdvisorDeps) {}
 
 	/** Build an inventory, recommend, auto-apply enables, return the result. */
-	async runReview(): Promise<ReviewResult> {
-		return this.enqueue(() => this.runReviewSerial());
+	async runReview(active?: (config: Record<string, unknown>) => boolean): Promise<ReviewResult> {
+		return this.enqueue(() => this.runReviewSerial(active));
 	}
 
-	private async runReviewSerial(): Promise<ReviewResult> {
+	private async runReviewSerial(
+		active?: (config: Record<string, unknown>) => boolean,
+	): Promise<ReviewResult> {
 		const now = (this.deps.now ?? (() => new Date()))();
 		const config = this.deps.readConfig();
+		const cancelled = {
+			ranAt: now.toISOString(),
+			autoApplied: [],
+			pending: [],
+			notes: ["Scheduled review cancelled."],
+		};
+		if (active && !active(config)) return cancelled;
 		const conversions = this.conversionsOf(config);
 
 		const notes: string[] = [];
@@ -212,6 +223,7 @@ export class Advisor {
 			}
 		}
 
+		if (active && !active(this.deps.readConfig())) return cancelled;
 		const metadata = this.deps.getMetadata();
 		const recs = this.withoutWindConflicts(
 			recommend({
@@ -243,7 +255,8 @@ export class Advisor {
 				await this.deps.updateConfig((currentConfig) => {
 					// A user may turn auto-apply off while a historic review is in
 					// flight. Honor the freshest saved setting at the write boundary.
-					if (!this.autoApplyFlag(currentConfig)) return currentConfig;
+					if ((active && !active(currentConfig)) || !this.autoApplyFlag(currentConfig))
+						return currentConfig;
 
 					const currentConversions = this.conversionsOf(currentConfig);
 					const next = { ...currentConversions };

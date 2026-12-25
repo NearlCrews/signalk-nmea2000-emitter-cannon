@@ -460,6 +460,36 @@ function advisorDeps(overrides: Partial<AdvisorDeps> = {}): TestDeps {
 }
 
 describe("Advisor.runReview", () => {
+	it.each(["AIS", "AIS_SAFETY_MESSAGE", "AIS_SAR_AIRCRAFT", "DSC_CALLS"])(
+		"excludes %s even with matching live data or a forged enable",
+		async (key) => {
+			const deps = advisorDeps({
+				getMetadata: () => [meta(key, ["navigation.depth.belowTransducer"])],
+			});
+			const advisor = new Advisor(deps);
+			expect((await advisor.runReview()).autoApplied).toEqual([]);
+			await advisor.applyReview([{ approved: true, optionKey: key, action: "enable" }]);
+			expect(deps.getSaved()).toBeNull();
+		},
+	);
+	it("cancels a queued or in-flight scheduled review before persistence", async () => {
+		let active = true;
+		const deps = advisorDeps({
+			readConfig: () => ({
+				advisor: { enabled: true, questdb: { enabled: true, url: "http://localhost:9000" } },
+			}),
+			fetchHistoric: async () => {
+				active = false;
+				return new Map();
+			},
+		});
+		const advisor = new Advisor(deps);
+		const first = advisor.runReview(() => active);
+		const second = advisor.runReview(() => active);
+		for (const result of await Promise.all([first, second]))
+			expect(result.notes).toContain("Scheduled review cancelled.");
+		expect(deps.getSaved()).toBeNull();
+	});
 	it("auto-applies a confident enable and writes config", async () => {
 		const deps = advisorDeps();
 		const result = await new Advisor(deps).runReview();

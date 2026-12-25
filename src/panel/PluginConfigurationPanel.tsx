@@ -24,6 +24,7 @@ import {
 	CategoryLabels,
 	type ConversionCategory,
 	groupByCategory,
+	requiresIndividualOptIn,
 } from "../config/enums";
 import { type ConfigIssue, validateConfig } from "../config/validation.js";
 import { stripSubIndex } from "../utils/pathUtils.js";
@@ -195,7 +196,9 @@ function PanelBody({
 
 	const setEnabledForKeys = useCallback(
 		(keys: string[], enabled: boolean): void => {
-			for (const k of keys) dispatch({ type: "setEnabled", key: k, enabled });
+			for (const k of keys)
+				if (!enabled || !requiresIndividualOptIn(k))
+					dispatch({ type: "setEnabled", key: k, enabled });
 		},
 		[dispatch],
 	);
@@ -273,6 +276,15 @@ function PanelBody({
 
 	const jumpToConfigIssue = useCallback(
 		(issue: ConfigIssue): void => {
+			if (issue.field === "globalResendInterval") {
+				flushSync(() => setView("configure"));
+				const toggle = document.querySelector<HTMLButtonElement>(
+					"#skn-global-settings button[aria-expanded]",
+				);
+				if (toggle?.getAttribute("aria-expanded") === "false") toggle.click();
+				toggle?.focus();
+				return;
+			}
 			const m = metaByKey.get(issue.conversionKey);
 			if (!m) return;
 			// Flush the tab/section/row state synchronously so the newly mounted
@@ -418,6 +430,7 @@ function PanelBody({
 							errorCount={tally.errors}
 							expanded={openSections[sectionKey] ?? s.defaultExpanded}
 							onOpenChange={(open) => setSectionOpen(sectionKey, open)}
+							individualOptIn={s.list.some((m) => requiresIndividualOptIn(m.key))}
 							onEnableAll={() =>
 								setEnabledForKeys(
 									s.list.map((m) => m.key),
@@ -582,10 +595,16 @@ function PanelBody({
 						advisorSettingsDirty={advisorSettingsDirty}
 						metaByKey={metaByKey}
 					/>
-					<GlobalSettings
-						value={state.globalResendInterval}
-						onChange={(ms) => dispatch({ type: "setGlobalResend", ms })}
-					/>
+					<div id="skn-global-settings">
+						<GlobalSettings
+							canboatV4={state.canboatV4 === true}
+							onEncoder={(value) => dispatch({ type: "setEncoder", value })}
+							dryRun={state.dryRun === true}
+							onDryRun={(value) => dispatch({ type: "setDryRun", value })}
+							value={state.globalResendInterval}
+							onChange={(ms) => dispatch({ type: "setGlobalResend", ms })}
+						/>
+					</div>
 
 					<Section title="Conversions">
 						<Stack gap={3}>

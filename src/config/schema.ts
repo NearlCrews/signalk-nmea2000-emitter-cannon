@@ -1,5 +1,5 @@
 import { type Static, Type } from "@sinclair/typebox";
-import { DEFAULT_GLOBAL_RESEND_SECONDS } from "../constants.js";
+import { DEFAULT_GLOBAL_RESEND_SECONDS, MAX_RESEND_SECONDS } from "../constants.js";
 import { GLOBAL_RESEND_HELP } from "./enums.js";
 
 // sources and extras are required with a {} default so every consumer can
@@ -10,7 +10,7 @@ import { GLOBAL_RESEND_HELP } from "./enums.js";
 // still load.
 const ConversionCommon = Type.Object({
 	enabled: Type.Boolean({ default: false }),
-	resend: Type.Integer({ default: 0, minimum: 0 }),
+	resend: Type.Integer({ default: 0, minimum: 0, maximum: MAX_RESEND_SECONDS }),
 	sources: Type.Record(Type.String(), Type.String(), { default: {} }),
 });
 
@@ -52,7 +52,14 @@ const AdvisorConfig = Type.Object(
 );
 
 export const RootConfig = Type.Object({
+	canboatV4: Type.Optional(
+		Type.Boolean({ default: false, description: "Use SI fields only with server canboatjs 4." }),
+	),
+	dryRun: Type.Optional(
+		Type.Boolean({ default: false, description: "Preview output without sending any PGNs." }),
+	),
 	globalResendInterval: Type.Integer({
+		maximum: MAX_RESEND_SECONDS,
 		default: DEFAULT_GLOBAL_RESEND_SECONDS,
 		minimum: 0,
 		description: GLOBAL_RESEND_HELP,

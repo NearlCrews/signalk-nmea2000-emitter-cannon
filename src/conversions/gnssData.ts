@@ -4,12 +4,24 @@ import {
 	MAX_N2K_DOP,
 	N2K_BROADCAST_DST,
 	N2K_DEFAULT_PRIORITY,
-	N2K_SID_ZERO,
 } from "../constants.js";
-import type { ConversionCallback, ConversionModule, SignalKApp } from "../types/index.js";
-import { isValidNumber, toFiniteInRange, toUnsignedAngle } from "../utils/validation.js";
+import type {
+	ConversionCallback,
+	ConversionModule,
+	SignalKApp,
+	StreamInput,
+} from "../types/index.js";
+import { FIX_STALE_MS, GnssFixSid, sameSample } from "../utils/gnssFixSid.js";
+import {
+	isIntegerInRange,
+	isPlainObject,
+	isValidNumber,
+	toFiniteInRange,
+	toUnsignedAngle,
+} from "../utils/validation.js";
 
 const MAX_SATELLITES_PER_FAST_PACKET = 18;
+const MAX_PRN = 252;
 
 interface SatelliteData {
 	id?: number;
@@ -20,7 +32,12 @@ interface SatelliteData {
 	used?: boolean;
 }
 
-export default function createGnssDataConversions(_app: SignalKApp): ConversionModule<unknown[]>[] {
+export default function createGnssDataConversions(
+	_app: SignalKApp,
+	gnss = new GnssFixSid(),
+): ConversionModule<unknown[]>[] {
+	let dopInputs: readonly (StreamInput | undefined)[] = [];
+	let satelliteInput: StreamInput | undefined;
 	return [
 		// GNSS DOPs (PGN 129539)
 		{
@@ -31,10 +48,16 @@ export default function createGnssDataConversions(_app: SignalKApp): ConversionM
 			// from PDOP squared = HDOP squared + VDOP squared. TDOP and mode are
 			// not present in the v1 schema and remain unavailable.
 			keys: ["navigation.gnss.horizontalDilution", "navigation.gnss.positionDilution"],
-			timeouts: [DEFAULT_DATA_TIMEOUT_MS, DEFAULT_DATA_TIMEOUT_MS],
+			timeouts: [FIX_STALE_MS, FIX_STALE_MS],
+			onStreamInputs: (inputs) => {
+				dopInputs = inputs;
+			},
 			callback: ((hdop: number | null, pdop: number | null) => {
 				const hdopValue = toFiniteInRange(hdop, 0, MAX_N2K_DOP);
-				const pdopValue = toFiniteInRange(pdop, 0, MAX_N2K_DOP);
+				const pdopValue =
+					dopInputs.length === 0 || sameSample(dopInputs[0], dopInputs[1])
+						? toFiniteInRange(pdop, 0, MAX_N2K_DOP)
+						: undefined;
 				if (hdopValue === undefined) return [];
 				const vdop =
 					pdopValue !== undefined && pdopValue >= hdopValue
@@ -51,7 +74,7 @@ export default function createGnssDataConversions(_app: SignalKApp): ConversionM
 						pgn: 129539,
 						dst: N2K_BROADCAST_DST,
 						fields: {
-							sid: N2K_SID_ZERO,
+							sid: gnss.current(dopInputs[0]),
 							hdop: hdopValue,
 							...(vdop === undefined ? {} : { vdop }),
 						},
@@ -67,7 +90,6 @@ export default function createGnssDataConversions(_app: SignalKApp): ConversionM
 							pgn: 129539,
 							dst: 255,
 							fields: {
-								sid: N2K_SID_ZERO,
 								hdop: 1.2,
 								vdop: 2.08,
 							},
@@ -84,7 +106,6 @@ export default function createGnssDataConversions(_app: SignalKApp): ConversionM
 							pgn: 129539,
 							dst: 255,
 							fields: {
-								sid: N2K_SID_ZERO,
 								hdop: 1.5,
 							},
 						},
@@ -111,7 +132,6 @@ export default function createGnssDataConversions(_app: SignalKApp): ConversionM
 							pgn: 129539,
 							dst: 255,
 							fields: {
-								sid: N2K_SID_ZERO,
 								hdop: 2.5,
 							},
 						},
@@ -132,6 +152,9 @@ export default function createGnssDataConversions(_app: SignalKApp): ConversionM
 			// repeating-group detail and must not re-emit a cached satellite list.
 			keys: ["navigation.gnss.satellitesInView"],
 			timeouts: [DEFAULT_DATA_TIMEOUT_MS],
+			onStreamInputs: (inputs) => {
+				satelliteInput = inputs[0];
+			},
 			callback: ((
 				satellitesInView: {
 					count?: number;
@@ -148,9 +171,7 @@ export default function createGnssDataConversions(_app: SignalKApp): ConversionM
 				const satelliteData = [];
 				for (const sat of list) {
 					if (satelliteData.length >= MAX_SATELLITES_PER_FAST_PACKET) break;
-					if (!isValidNumber(sat.id) || !Number.isInteger(sat.id) || sat.id < 0 || sat.id > 252) {
-						continue;
-					}
+					if (!isPlainObject(sat) || !isIntegerInRange(sat.id, 0, MAX_PRN)) continue;
 					// The signed int16 0.0001 rad field; MAX_N2K_ANGLE_SIGNED_RADIANS
 					// rather than pi because canboat's decoder discards anything
 					// above it, so a pi-bounded guard would emit a field the receiver
@@ -163,7 +184,7 @@ export default function createGnssDataConversions(_app: SignalKApp): ConversionM
 					// Unsigned [0, 2pi) on the wire, so normalize rather than range
 					// check: a provider publishing [-pi, pi] would otherwise lose every
 					// western-hemisphere satellite instead of having it wrapped.
-					const azimuth = toUnsignedAngle(sat.azimuth);
+					const azimuth = isValidNumber(sat.azimuth) ? toUnsignedAngle(sat.azimuth) : undefined;
 					const snr = toFiniteInRange(sat.SNR ?? sat.signalToNoiseRatio, -327.67, 327.64);
 					satelliteData.push({
 						prn: sat.id,
@@ -183,7 +204,7 @@ export default function createGnssDataConversions(_app: SignalKApp): ConversionM
 						pgn: 129540,
 						dst: N2K_BROADCAST_DST,
 						fields: {
-							sid: N2K_SID_ZERO,
+							sid: gnss.current(satelliteInput),
 							// satsInView is the count of emitted repeating-group
 							// entries. A provider's reported count can exceed the
 							// actual satellites array, so the encoded list length is
@@ -230,7 +251,6 @@ export default function createGnssDataConversions(_app: SignalKApp): ConversionM
 							pgn: 129540,
 							dst: 255,
 							fields: {
-								sid: N2K_SID_ZERO,
 								// satsInView tracks the emitted list length, not
 								// the provider's reported count.
 								satsInView: 3,

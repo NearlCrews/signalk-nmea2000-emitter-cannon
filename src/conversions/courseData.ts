@@ -54,6 +54,14 @@ function cacheTtl(path: string): number {
 		: DEFAULT_DATA_TIMEOUT_MS;
 }
 
+// Missing timestamps are valid for in-process Course Provider deltas. Never
+// substitute arrival time for a malformed, expired or future-dated sample.
+function sampleTime(path: string, timestamp: unknown, now: number): number | undefined {
+	const at =
+		timestamp === undefined ? now : typeof timestamp === "string" ? Date.parse(timestamp) : NaN;
+	return Number.isFinite(at) && at <= now + 1000 && now - at < cacheTtl(path) ? at : undefined;
+}
+
 function cachedCourseValue(
 	cache: Map<string, CachedCourseValue>,
 	path: string,
@@ -78,7 +86,7 @@ function cachedCourseValue(
 function freshCachedCourseValue(cache: Map<string, CachedCourseValue>, path: string): unknown {
 	const entry = cachedCourseValue(cache, path);
 	if (entry === undefined) return undefined;
-	if (Date.now() - entry.updatedAt > cacheTtl(path)) {
+	if (Date.now() - entry.updatedAt >= cacheTtl(path)) {
 		cache.delete(path);
 		return undefined;
 	}
@@ -87,10 +95,7 @@ function freshCachedCourseValue(cache: Map<string, CachedCourseValue>, path: str
 
 function freshFallbackValue(value: unknown, path: string): unknown {
 	if (!isPlainObject(value) || !Object.hasOwn(value, "value")) return value;
-	if (typeof value.timestamp === "string") {
-		const timestamp = Date.parse(value.timestamp);
-		if (Number.isFinite(timestamp) && Date.now() - timestamp > cacheTtl(path)) return undefined;
-	}
+	if (sampleTime(path, value.timestamp, Date.now()) === undefined) return undefined;
 	return value.value;
 }
 
@@ -105,30 +110,26 @@ export function coursePathValue(app: SignalKApp, path: string, delta?: unknown):
 		lastProcessedCourseDelta.set(app, delta);
 		const updates = (delta as CourseDelta).updates;
 		if (Array.isArray(updates)) {
-			const entries = updates.flatMap((update) => update.values ?? []);
-			if (
-				entries.some(
-					(entry) => typeof entry.path === "string" && pathMatchesPrefix(entry.path, CALC_ROOT),
-				)
-			) {
-				// Course Provider calculations are one coherent generation. A partial
-				// newer batch must not inherit sibling values from the prior waypoint.
-				for (const cachedPath of cache.keys()) {
-					if (pathMatchesPrefix(cachedPath, CALC_ROOT)) {
-						cache.delete(cachedPath);
+			const now = Date.now();
+			let replaced = false;
+			for (const update of updates) {
+				if (!Array.isArray(update?.values)) continue;
+				for (const entry of update.values) {
+					const path = entry?.path;
+					if (typeof path !== "string") continue;
+					const isCalculation = pathMatchesPrefix(path, CALC_ROOT);
+					if (!isCalculation && !pathMatchesPrefix(path, NAVIGATION_NOTIFICATIONS_ROOT)) continue;
+					const updatedAt = sampleTime(path, update.timestamp, now);
+					if (updatedAt === undefined) continue;
+					// A fresh partial batch replaces every sibling of the prior waypoint.
+					// An expired update must neither erase a newer batch nor seed this one.
+					if (isCalculation && !replaced) {
+						for (const cachedPath of cache.keys()) {
+							if (pathMatchesPrefix(cachedPath, CALC_ROOT)) cache.delete(cachedPath);
+						}
+						replaced = true;
 					}
-				}
-			}
-			const updatedAt = Date.now();
-			for (const entry of entries) {
-				if (
-					typeof entry.path === "string" &&
-					(entry.path === CALC_ROOT ||
-						entry.path.startsWith(`${CALC_ROOT}.`) ||
-						entry.path === "notifications.navigation" ||
-						entry.path.startsWith("notifications.navigation."))
-				) {
-					storeCourseValue(cache, entry.path, entry.value, updatedAt);
+					storeCourseValue(cache, path, entry.value, updatedAt);
 				}
 			}
 		}
@@ -170,21 +171,7 @@ export function routePointIndex(course: CurrentCourse | null): number | undefine
 
 interface CourseDelta {
 	context?: unknown;
-	updates?: Array<{ values?: Array<{ path?: unknown; value?: unknown }> }>;
-}
-
-// Cached on first non-null observation. app.selfId is configured at server boot
-// and stable for the run, but this module can load before it is populated, so
-// memoize lazily rather than at module init. courseDeltaTouches is the first
-// statement of five course conversions, so without this the same template
-// string was rebuilt five times for every delta on the server.
-let cachedSelfContext: string | undefined;
-
-function selfContextFor(app: SignalKApp): string | undefined {
-	if (cachedSelfContext === undefined && app.selfId) {
-		cachedSelfContext = `vessels.${app.selfId}`;
-	}
-	return cachedSelfContext;
+	updates?: Array<{ timestamp?: unknown; values?: Array<{ path?: unknown; value?: unknown }> }>;
 }
 
 /** Return true when a self-vessel delta updates one of the requested paths. */
@@ -195,22 +182,26 @@ export function courseDeltaTouches(
 ): boolean {
 	if (!isPlainObject(delta)) return false;
 	const candidate = delta as CourseDelta;
-	const selfContext = selfContextFor(app);
+
 	if (
 		candidate.context !== undefined &&
 		candidate.context !== "vessels.self" &&
-		candidate.context !== selfContext
+		(!app.selfId || candidate.context !== `vessels.${app.selfId}`)
 	) {
 		return false;
 	}
 	if (!Array.isArray(candidate.updates)) return false;
-	return candidate.updates.some((update) =>
-		update.values?.some((entry) => {
-			const entryPath = entry.path;
-			return (
-				typeof entryPath === "string" && paths.some((path) => pathMatchesPrefix(entryPath, path))
-			);
-		}),
+	return candidate.updates.some(
+		(update) =>
+			Array.isArray(update?.values) &&
+			update.values.some((entry) => {
+				const entryPath = entry?.path;
+				return (
+					typeof entryPath === "string" &&
+					paths.some((path) => pathMatchesPrefix(entryPath, path)) &&
+					sampleTime(entryPath, update.timestamp, Date.now()) !== undefined
+				);
+			}),
 	);
 }
 

@@ -49,7 +49,7 @@ function normalizedValue(
 		value,
 		$source,
 		source: type === undefined ? undefined : { label: $source, type, pgn },
-		timestamp: "2026-07-22T12:00:00.000Z",
+		timestamp: new Date().toISOString(),
 		isMeta: false,
 	} as NormalizedDelta;
 }

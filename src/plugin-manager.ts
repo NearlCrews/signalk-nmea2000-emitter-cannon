@@ -1,12 +1,14 @@
 import type { Context, NormalizedDelta, Path } from "@signalk/server-api";
-import { debounceTime, Subject } from "rxjs";
+import { auditTime, Subject } from "rxjs";
 import { buildConversionMetadata } from "./api/conversion-metadata.js";
 import { findOrphanExtrasMetaKeys } from "./api/extras-meta.js";
 import type { ConversionMetadata, PerConversionStatus, StatusSnapshot } from "./api/types.js";
 import { buildPluginOptions } from "./config/pluginOptions.js";
-import { COMPETING_WIND_PRODUCERS } from "./config/windConflicts.js";
 import {
+	DEFAULT_DATA_TIMEOUT_MS,
 	DEFAULT_GLOBAL_RESEND_SECONDS,
+	MAX_RESEND_SECONDS,
+	SLOW_DATA_TIMEOUT_MS,
 	SOURCE_TYPE,
 	STREAM_DEBOUNCE_MS,
 	VESSELS_SELF_CONTEXT,
@@ -26,16 +28,21 @@ import type {
 	SignalKApp,
 	SignalKPlugin,
 	SourceTypeMapper,
+	StreamInput,
 	SubConversionModule,
 } from "./types/index.js";
 import { isConversionOptions } from "./types/index.js";
+import { encodeBaseStation } from "./utils/aisUtils.js";
 import { isDebugEnabled } from "./utils/debugUtils.js";
+import { forSIEncoder } from "./utils/encoderUnits.js";
 import { errMessage } from "./utils/errorUtils.js";
 import { formatN2KMessage, validateN2KMessage } from "./utils/messageUtils.js";
+import { OutputMonitor } from "./utils/outputMonitor.js";
 import { isDefined, pathToPropName, stripSubIndex, subIndexKey } from "./utils/pathUtils.js";
 import { withCanonicalPgnPriority } from "./utils/pgnPriorities.js";
 import { resolveRefreshInterval } from "./utils/refreshInterval.js";
 import { clearAllSmoothers } from "./utils/smoothing.js";
+import { isIntegerInRange } from "./utils/validation.js";
 
 const SOURCE_METADATA_TTL_MS = 1000;
 
@@ -162,6 +169,7 @@ interface PerConversionState {
 	lastActivityAt?: number;
 	lastScheduledActivityAt?: number;
 	inputPathLastSeenAt?: Map<string, number>;
+	publishers?: Map<string, { source: string; conflictUntil: number }>;
 	lastEmptyOutputAt?: number;
 	lastDrop?: { reason: "publisher-filter" | "nmea2000-echo"; at: number };
 	latestError?: { message: string; emittedAt: number };
@@ -243,6 +251,8 @@ export class PluginManager {
 	 * delivered write.
 	 */
 	private static readonly UNDELIVERED_WRITE_RUN = 20;
+	private canboatV4 = false;
+	private monitor = new OutputMonitor();
 	private globalResendInterval = DEFAULT_GLOBAL_RESEND_SECONDS;
 	private configuredOptions: Record<string, ConversionOptions> = {};
 	/** Flipped by stop() so callbacks already in flight leave this manager idle. */
@@ -430,6 +440,7 @@ export class PluginManager {
 	}
 
 	private runningStatus(count: number): string {
+		if (this.monitor.dryRun) return "Dry run active. No PGNs sent.";
 		return `Running with ${count} conversions enabled`;
 	}
 
@@ -712,6 +723,15 @@ export class PluginManager {
 				continue;
 			}
 
+			if (
+				sourceType === SOURCE_TYPE.ON_VALUE_CHANGE &&
+				labeled.timeouts === undefined &&
+				conv.optionKey !== "SWITCH_BANK"
+			) {
+				const timeout =
+					conv.category === "environment" ? SLOW_DATA_TIMEOUT_MS : DEFAULT_DATA_TIMEOUT_MS;
+				labeled.timeouts = resolveKeys(labeled.keys, convOptions).map(() => timeout);
+			}
 			this.registerRuntimeStatus(
 				labeled,
 				convOptions,
@@ -760,26 +780,21 @@ export class PluginManager {
 			);
 
 			let enabledCount = 0;
-			const blockedByConflict = new Map<string, string[]>();
-			for (const [primaryKey, alternateKey] of COMPETING_WIND_PRODUCERS) {
-				const primary = options.conversions[primaryKey];
-				const alternate = options.conversions[alternateKey];
-				if (primary?.enabled !== true || alternate?.enabled !== true) continue;
-				const blockers = blockedByConflict.get(alternateKey) ?? [];
-				blockers.push(primaryKey);
-				blockedByConflict.set(alternateKey, blockers);
+			this.canboatV4 = options.canboatV4 === true;
+			this.monitor = new OutputMonitor(options.dryRun);
+			if (!isIntegerInRange(this.globalResendInterval, 0, MAX_RESEND_SECONDS)) {
+				this.app.error("Invalid global resend interval. Automatic resend disabled.");
+				this.globalResendInterval = 0;
 			}
-			for (const [alternateKey, blockers] of blockedByConflict) {
-				this.app.error(
-					`Not enabling ${alternateKey}: enabled ${blockers.join(" and ")} wind data conflicts on PGN 130306`,
-				);
+			for (const [key, message] of options.errors) {
+				this.throttledError(`configuration:${key}`, `Not enabling ${key}: ${message}`);
 			}
-			let configurationErrorCount = blockedByConflict.size;
+			let configurationErrorCount = options.errors.size;
 			for (const conv of this.conversions) {
 				const convOptions = options.conversions[conv.optionKey];
 				const isEnabled = isConversionOptions(convOptions) && convOptions.enabled === true;
 				if (!isEnabled) continue;
-				if (blockedByConflict.has(conv.optionKey)) continue;
+				if (options.errors.has(conv.optionKey)) continue;
 				this.app.debug(`Enabling: ${this.moduleLabel(conv)}`);
 
 				if (conv.onOptionsLoaded) {
@@ -806,7 +821,7 @@ export class PluginManager {
 				this.setConfigurationErrorStatus();
 			} else if (enabledCount === 0) {
 				this.app.setPluginStatus("No conversions enabled. Enable at least one in plugin settings.");
-			} else if (!this.nmea2000Ready) {
+			} else if (!this.nmea2000Ready && !this.monitor.dryRun) {
 				// Plugin is wired up but signalk-server has not announced
 				// nmea2000OutAvailable yet. notifyNmea2000Ready will refresh to the
 				// running form once emission becomes possible; if the event
@@ -1125,7 +1140,7 @@ export class PluginManager {
 		// nothing drains, leaking the interval and this PluginManager closure.
 		if (this.stopped) return;
 
-		if (effectiveResend > 0 && !conversion.resendTimer) {
+		if (isIntegerInRange(effectiveResend, 1, MAX_RESEND_SECONDS) && !conversion.resendTimer) {
 			conversion.resendTimer = setInterval(() => {
 				void this.resendConversion(conversion);
 			}, effectiveResend * 1000);
@@ -1195,42 +1210,25 @@ export class PluginManager {
 
 		this.app.debug(`Setting up conversion: ${conversion.title} with ${keys.length} keys`);
 
-		// Per-key timestamp / value records, plus a parallel typed timestamp
-		// array for the per-delta freshness check. Avoids O(keys) hash lookups
-		// on every value update.
-		const now0 = Date.now();
-		const timestamps = new Array<number>(keys.length).fill(now0);
+		const samples = new Array<StreamInput | undefined>(keys.length);
 		const values = new Array<unknown>(keys.length).fill(null);
-		const keyIndex = new Map<string, number>();
-		for (let i = 0; i < keys.length; i++) {
-			const k = keys[i];
-			if (k !== undefined) keyIndex.set(k, i);
-		}
-
-		// Reused on every emit so we do not allocate `keys.length` slots per
-		// delta. The downstream Subject + debounceTime always reads the
-		// latest reference at fire time, so mutate-in-place is safe.
-		const currentValues = new Array<unknown>(keys.length);
-
-		// Plain Subject (not BehaviorSubject) so the pipeline stays idle
-		// until a real value arrives. A BehaviorSubject([]) seed would fire
-		// through debounceTime and arm the resend timer before any data.
-		const combinedBus = new Subject<unknown[]>();
+		const combinedBus = new Subject<void>();
 		let hasInput = false;
-		const refreshValues = (now: number): void => {
-			for (let i = 0; i < keys.length; i++) {
+		const snapshot = (): unknown[] => {
+			const now = Date.now();
+			const inputs = keys.map((_, i) => {
+				const sample = samples[i];
 				const timeout = timeouts[i];
-				const ts = timestamps[i] ?? 0;
-				currentValues[i] = !isDefined(timeout) || ts + (timeout || 0) > now ? values[i] : null;
-			}
+				return sample && (timeout === undefined || now - sample.timestamp < timeout)
+					? sample
+					: undefined;
+			});
+			conversion.onStreamInputs?.(inputs);
+			return inputs.map((input, i) => (input ? values[i] : null));
 		};
-		this.freshInputProviders.set(conversion, () => {
-			if (!hasInput) return undefined;
-			refreshValues(Date.now());
-			return currentValues.slice();
-		});
+		this.freshInputProviders.set(conversion, snapshot);
 
-		keys.forEach((skKey) => {
+		keys.forEach((skKey, idx) => {
 			// Accept both shapes during the legacy-flat to nested-sources transition.
 			// Panel writes use the dotted Signal K path as the source key; legacy
 			// on-disk configs and migrate.ts use the dotless propName form. Reading
@@ -1270,34 +1268,43 @@ export class PluginManager {
 			});
 
 			const unsubscribe = bus.onValue((streamData: NormalizedDelta) => {
-				hasInput = true;
-				if (conversion.optionKey !== undefined) {
-					this.recordInput(conversion.optionKey, skKey);
-				}
-				const value: unknown = streamData.value;
-
+				if (this.stopped || streamData.isMeta) return;
 				const now = Date.now();
-				const idx = keyIndex.get(skKey);
-				if (idx !== undefined) {
-					timestamps[idx] = now;
-					values[idx] = value;
-				}
-
-				if (refreshInterval === undefined) {
-					refreshValues(now);
-					combinedBus.next(currentValues);
-				}
+				const raw = streamData.timestamp;
+				const at = raw === undefined ? now : typeof raw === "string" ? Date.parse(raw) : NaN;
+				const timeout = timeouts[idx];
+				const previous = samples[idx];
+				const source =
+					streamData.$source || (streamData.source ? deltaSourceRef(streamData) : undefined);
+				if (
+					!Number.isFinite(at) ||
+					at > now + 1000 ||
+					(timeout !== undefined && now - at >= timeout) ||
+					(previous && previous.source === source && at < previous.timestamp)
+				)
+					return;
+				const input: StreamInput = {
+					...(source ? { source } : {}),
+					timestamp: at,
+					revision: (previous?.revision ?? 0) + 1,
+				};
+				hasInput = true;
+				samples[idx] = input;
+				values[idx] = streamData.value;
+				this.recordInput(conversion.optionKey, skKey, input, timeout);
+				conversion.onStreamValue?.(idx, input, streamData.value);
+				if (refreshInterval === undefined) combinedBus.next();
 			});
-
 			if (unsubscribe) {
 				this.unsubscribes.push(unsubscribe);
 			}
 		});
 
-		const subscription = combinedBus.pipe(debounceTime(STREAM_DEBOUNCE_MS)).subscribe({
-			next: (args) => {
+		const subscription = combinedBus.pipe(auditTime(STREAM_DEBOUNCE_MS)).subscribe({
+			next: () => {
 				if (this.stopped) return;
-				this.lastInputs.set(conversion, args.slice());
+				const args = snapshot();
+				this.lastInputs.set(conversion, args);
 				const result = this.invokeCallback(conversion, args, BUCKET_PREFIX.STREAM);
 				if (result === undefined) return;
 				void this.processOutput(conversion, options, result);
@@ -1316,8 +1323,7 @@ export class PluginManager {
 				if (conversion.optionKey !== undefined) {
 					this.recordScheduledActivity(conversion.optionKey);
 				}
-				refreshValues(Date.now());
-				combinedBus.next(currentValues);
+				combinedBus.next();
 			}, refreshInterval);
 			this.timers.push(timer);
 		}
@@ -1402,7 +1408,7 @@ export class PluginManager {
 		};
 
 		if (conversion.immediate === true) {
-			if (this.nmea2000Ready) {
+			if (this.nmea2000Ready || this.monitor.dryRun) {
 				run();
 			} else {
 				// Startup can precede the provider's one-shot ready event. Park the
@@ -1428,11 +1434,6 @@ export class PluginManager {
 		// processOutput and for a stop triggered synchronously by an emit listener.
 		if (!values || this.stopped) return;
 
-		if (!this.nmea2000Ready) {
-			this.app.debug("NMEA 2000 output not yet available, dropping message");
-			return;
-		}
-
 		try {
 			const validPgns = values.filter(isDefined);
 			const debugEnabled = isDebugEnabled(this.app);
@@ -1441,22 +1442,44 @@ export class PluginManager {
 			for (const pgn of validPgns) {
 				if (this.stopped) break;
 				try {
-					const validatedPgn = withCanonicalPgnPriority(validateN2KMessage(pgn));
+					this.monitor.attempted++;
+					const message = withCanonicalPgnPriority(validateN2KMessage(pgn));
+					const validatedPgn = this.canboatV4 ? forSIEncoder(message) : message;
+					if (this.monitor.dryRun) {
+						this.monitor.preview(validatedPgn);
+						continue;
+					}
+					if (!this.nmea2000Ready) {
+						this.monitor.rejected++;
+						continue;
+					}
 					if (debugEnabled) {
-						this.app.debug(`emit nmea2000JsonOut ${formatN2KMessage(validatedPgn)}`);
+						this.app.debug(
+							`emit ${validatedPgn.pgn === 129793 ? "nmea2000out" : "nmea2000JsonOut"} ${formatN2KMessage(validatedPgn)}`,
+						);
 					}
 					// Only an explicit false means no listener was attached. An older
 					// server (or a host that returns nothing) must not be read as a
 					// detached bus writer.
-					this.noteBusWrite(this.app.emit("nmea2000JsonOut", validatedPgn) !== false);
+					const accepted =
+						validatedPgn.pgn === 129793
+							? this.app.emit("nmea2000out", encodeBaseStation(validatedPgn)) !== false
+							: this.app.emit("nmea2000JsonOut", validatedPgn) !== false;
+					this.noteBusWrite(accepted);
+					if (!accepted) {
+						this.monitor.rejected++;
+						continue;
+					}
+					this.monitor.accept(validatedPgn);
 					emitted++;
 					// An emit listener can synchronously stop this manager. Count the
-					// frame that physically emitted, but do not recreate runtime status
+					// message accepted by the host, but do not recreate runtime status
 					// state that stop() just cleared.
 					if (!this.stopped && optionKey !== undefined) {
 						this.recordEmit(optionKey);
 					}
 				} catch (err) {
+					this.monitor.failed++;
 					this.throttledError(
 						this.processBucketKey(optionKey),
 						`Error writing PGN ${pgn.pgn}: ${errMessage(err)}`,
@@ -1464,7 +1487,7 @@ export class PluginManager {
 				}
 			}
 
-			this.app.reportOutputMessages(emitted);
+			if (emitted > 0) this.app.reportOutputMessages(emitted);
 		} catch (err) {
 			this.throttledError(
 				this.processBucketKey(optionKey),
@@ -1534,14 +1557,30 @@ export class PluginManager {
 		});
 	}
 
-	private recordInput(key: string, inputPath?: string): void {
+	private recordInput(
+		key: string,
+		inputPath?: string,
+		input?: StreamInput,
+		timeout?: number,
+	): void {
 		this.updatePerConversionStates(key, (entry, now) => {
 			entry.inputCount++;
 			entry.lastInputAt = now;
 			entry.lastActivityAt = now;
 			if (inputPath !== undefined) {
 				entry.inputPathLastSeenAt ??= new Map();
-				entry.inputPathLastSeenAt.set(inputPath, now);
+				const previous = entry.inputPathLastSeenAt.get(inputPath);
+				const age = timeout ?? DEFAULT_DATA_TIMEOUT_MS;
+				entry.publishers ??= new Map();
+				const prior = entry.publishers.get(inputPath);
+				const source = input?.source ?? "Unknown";
+				const conflict =
+					prior && prior.source !== source && previous !== undefined && now - previous < age;
+				entry.publishers.set(inputPath, {
+					source,
+					conflictUntil: conflict ? now + age : (prior?.conflictUntil ?? 0),
+				});
+				entry.inputPathLastSeenAt.set(inputPath, input?.timestamp ?? now);
 			}
 		});
 	}
@@ -1618,14 +1657,23 @@ export class PluginManager {
 			entry.lastDropAgeMs = now - state.lastDrop.at;
 		}
 		if (state?.inputPathLastSeenAt && state.inputPathLastSeenAt.size > 0) {
+			entry.inputPathTimestamps = Object.fromEntries(state.inputPathLastSeenAt);
 			entry.inputPathLastSeenMs = Object.fromEntries(
 				[...state.inputPathLastSeenAt].map(([path, at]) => [path, now - at]),
 			);
 		}
+		if (state?.publishers) {
+			entry.publishers = Object.fromEntries(
+				[...state.publishers].map(([path, p]) => [path, p.source]),
+			);
+			entry.conflictingPaths = [...state.publishers]
+				.filter(([, p]) => p.conflictUntil > now)
+				.map(([path]) => path);
+		}
 		const staleInputPaths = descriptor.inputPaths.filter((path) => {
 			const timeout = descriptor.inputTimeoutMs.get(path);
 			const lastSeenAt = state?.inputPathLastSeenAt?.get(path);
-			return timeout !== undefined && lastSeenAt !== undefined && now - lastSeenAt > timeout;
+			return timeout !== undefined && lastSeenAt !== undefined && now - lastSeenAt >= timeout;
 		});
 		if (staleInputPaths.length > 0) entry.staleInputPaths = staleInputPaths;
 		if (this.isActivityStale(descriptor, state, now) || staleInputPaths.length > 0) {
@@ -1693,6 +1741,7 @@ export class PluginManager {
 
 		return {
 			pluginRunning: this.running,
+			output: this.monitor.snapshot(now, this.startTime),
 			nmea2000Ready: this.nmea2000Ready,
 			busWriterAttached: this.busWriterAttached,
 			enabledCount: this.lastEnabledCount,

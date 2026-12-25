@@ -46,19 +46,24 @@ function flattenConfigEnvelope(raw: unknown): Record<string, unknown> {
  */
 const NON_CONVERSION_ROOT_KEYS: Record<Exclude<keyof Config, "conversions">, true> = {
 	globalResendInterval: true,
+	dryRun: true,
+	canboatV4: true,
 	advisor: true,
 };
 const RESERVED_ROOT_KEYS: ReadonlySet<string> = new Set(Object.keys(NON_CONVERSION_ROOT_KEYS));
 
-/** Keep only the string-valued entries of an object; everything else is dropped. */
-function toStringRecord(value: unknown): Record<string, string> {
-	const out: Record<string, string> = {};
-	if (isPlainObject(value)) {
-		for (const [k, v] of Object.entries(value)) {
-			if (typeof v === "string") out[k] = v;
-		}
-	}
-	return out;
+// Preserve the path of a bad publisher filter across repeated migrations.
+// Deleting it would silently authorize every publisher for that path.
+export const INVALID_PUBLISHER = "<invalid publisher>";
+function normalizePublishers(value: unknown): Record<string, string> {
+	if (value === undefined) return {};
+	if (!isPlainObject(value)) return { "": INVALID_PUBLISHER };
+	return Object.fromEntries(
+		Object.entries(value).map(([path, source]) => [
+			path,
+			typeof source === "string" ? source : INVALID_PUBLISHER,
+		]),
+	);
 }
 
 /**
@@ -78,7 +83,7 @@ function normalizeNestedEntry(value: unknown): ConversionConfig {
 		...entry,
 		enabled: typeof entry.enabled === "boolean" ? entry.enabled : false,
 		resend: typeof entry.resend === "number" ? entry.resend : 0,
-		sources: toStringRecord(entry.sources),
+		sources: normalizePublishers(entry.sources),
 		extras: isPlainObject(entry.extras) ? entry.extras : {},
 	};
 }
@@ -117,6 +122,7 @@ export function migrateLegacyConfig(raw: unknown): Config {
 			for (const [k, v] of Object.entries(entry)) {
 				if (k === "enabled" || k === "resend") continue;
 				if (typeof v === "string") sources[k] = v;
+				else if (k.includes(".")) sources[k] = INVALID_PUBLISHER;
 				else extras[k] = v;
 			}
 			conversions[key] = {
@@ -158,6 +164,8 @@ export function migrateLegacyConfig(raw: unknown): Config {
 	// surfaces converge on the current per-conversion extras schema.
 	migrateConversionExtras(migrated);
 
+	if (flat.canboatV4 !== undefined) migrated.canboatV4 = flat.canboatV4 === true;
+	if (flat.dryRun !== undefined) migrated.dryRun = flat.dryRun !== false;
 	return migrated;
 }
 

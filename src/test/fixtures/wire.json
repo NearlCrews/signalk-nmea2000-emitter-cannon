@@ -1,0 +1,1009 @@
+{
+	"65288": [
+		7,
+		{
+			"sid": 1,
+			"alarmStatus": "Alarm condition met and not silenced",
+			"alarmId": "Deep Anchor",
+			"alarmGroup": "Instrument",
+			"alarmPriority": 1,
+			"manufacturerCode": "Raymarine",
+			"industryCode": "Marine Industry"
+		},
+		"3b9f010104000100"
+	],
+	"126464": [
+		6,
+		{
+			"functionCode": "Transmit PGN list",
+			"list": [
+				{
+					"pgn": 65288
+				},
+				{
+					"pgn": 126464
+				},
+				{
+					"pgn": 126720
+				},
+				{
+					"pgn": 126983
+				},
+				{
+					"pgn": 126985
+				},
+				{
+					"pgn": 126992
+				},
+				{
+					"pgn": 127245
+				},
+				{
+					"pgn": 127250
+				},
+				{
+					"pgn": 127251
+				},
+				{
+					"pgn": 127252
+				},
+				{
+					"pgn": 127257
+				},
+				{
+					"pgn": 127258
+				},
+				{
+					"pgn": 127488
+				},
+				{
+					"pgn": 127489
+				},
+				{
+					"pgn": 127493
+				},
+				{
+					"pgn": 127496
+				},
+				{
+					"pgn": 127497
+				},
+				{
+					"pgn": 127498
+				},
+				{
+					"pgn": 127501
+				},
+				{
+					"pgn": 127503
+				},
+				{
+					"pgn": 127504
+				},
+				{
+					"pgn": 127505
+				},
+				{
+					"pgn": 127506
+				},
+				{
+					"pgn": 127507
+				},
+				{
+					"pgn": 127508
+				},
+				{
+					"pgn": 127509
+				},
+				{
+					"pgn": 127751
+				},
+				{
+					"pgn": 128000
+				},
+				{
+					"pgn": 128259
+				},
+				{
+					"pgn": 128267
+				},
+				{
+					"pgn": 128275
+				},
+				{
+					"pgn": 129025
+				},
+				{
+					"pgn": 129026
+				},
+				{
+					"pgn": 129029
+				},
+				{
+					"pgn": 129033
+				},
+				{
+					"pgn": 129038
+				},
+				{
+					"pgn": 129039
+				},
+				{
+					"pgn": 129040
+				},
+				{
+					"pgn": 129041
+				},
+				{
+					"pgn": 129283
+				},
+				{
+					"pgn": 129284
+				},
+				{
+					"pgn": 129291
+				},
+				{
+					"pgn": 129301
+				},
+				{
+					"pgn": 129302
+				},
+				{
+					"pgn": 129539
+				},
+				{
+					"pgn": 129540
+				},
+				{
+					"pgn": 129793
+				},
+				{
+					"pgn": 129794
+				},
+				{
+					"pgn": 129798
+				},
+				{
+					"pgn": 129799
+				},
+				{
+					"pgn": 129802
+				},
+				{
+					"pgn": 129808
+				},
+				{
+					"pgn": 129809
+				},
+				{
+					"pgn": 129810
+				},
+				{
+					"pgn": 130306
+				},
+				{
+					"pgn": 130310
+				},
+				{
+					"pgn": 130311
+				},
+				{
+					"pgn": 130312
+				},
+				{
+					"pgn": 130313
+				},
+				{
+					"pgn": 130314
+				},
+				{
+					"pgn": 130316
+				},
+				{
+					"pgn": 130576
+				},
+				{
+					"pgn": 130577
+				},
+				{
+					"pgn": 130578
+				}
+			]
+		},
+		"0008ff0000ee0100ef0107f00109f00110f0010df10112f10113f10114f10119f1011af10100f20101f20105f20108f20109f2010af2010df2010ff20110f20111f20112f20113f20114f20115f20107f30100f40103f5010bf50113f50101f80102f80105f80109f8010ef8010ff80110f80111f80103f90104f9010bf90115f90116f90103fa0104fa0101fb0102fb0106fb0107fb010afb0110fb0111fb0112fb0102fd0106fd0107fd0108fd0109fd010afd010cfd0110fe0111fe0112fe01"
+	],
+	"126720": [
+		2,
+		{
+			"manufacturerCode": "Raymarine",
+			"industryCode": "Marine Industry",
+			"proprietaryId": "Display",
+			"command1": "Settings",
+			"group": "Cockpit",
+			"shared": "Shared",
+			"command": 0,
+			"brightness": 85,
+			"unknown2": 0
+		},
+		"3b9f8c0c0301005500"
+	],
+	"126983": [
+		2,
+		{
+			"alertId": 1,
+			"alertType": "Caution",
+			"alertCategory": "Technical",
+			"alertSystem": 5,
+			"alertSubSystem": 0,
+			"dataSourceInstance": 0,
+			"dataSourceIndexSource": 0,
+			"alertOccurrenceNumber": 0,
+			"temporarySilenceStatus": "No",
+			"acknowledgeStatus": "No",
+			"escalationStatus": "No",
+			"temporarySilenceSupport": "No",
+			"acknowledgeSupport": "No",
+			"escalationSupport": "No",
+			"triggerCondition": "Auto",
+			"thresholdStatus": "Threshold Exceeded",
+			"alertPriority": 4,
+			"alertState": "Active"
+		},
+		"1805000100ffffffffffffffff000000c0ffffffffffffffff110402"
+	],
+	"126985": [
+		2,
+		{
+			"alertId": 1,
+			"alertType": "Caution",
+			"alertCategory": "Technical",
+			"alertSystem": 5,
+			"alertSubSystem": 0,
+			"dataSourceInstance": 0,
+			"dataSourceIndexSource": 0,
+			"alertOccurrenceNumber": 0,
+			"languageId": "English (US)",
+			"alertTextDescription": "The Fridge Temperature is high"
+		},
+		"1805000100ffffffffffffffff000000002001546865204672696467652054656d706572617475726520697320686967680201"
+	],
+	"126992": [
+		3,
+		{
+			"source": "Local Crystal clock",
+			"date": 17271,
+			"time": 53993.123
+		},
+		"fff577435eb22e20"
+	],
+	"127245": [
+		2,
+		{
+			"instance": 0,
+			"directionOrder": "Move to starboard",
+			"angleOrder": 0.1396,
+			"position": 0.0873
+		},
+		"00f974056903ffff"
+	],
+	"127250": [
+		2,
+		{
+			"sid": 87,
+			"heading": 1.2,
+			"deviation": 0,
+			"variation": 0.7,
+			"reference": "Magnetic"
+		},
+		"57e02e0000581bfd"
+	],
+	"127251": [
+		2,
+		{
+			"sid": 0,
+			"rate": 0.0175
+		},
+		"00808b0800ffffff"
+	],
+	"127252": [
+		3,
+		{
+			"sid": 0,
+			"heave": 0.15
+		},
+		"000f00ffffffffff"
+	],
+	"127257": [
+		3,
+		{
+			"sid": 87,
+			"pitch": 0.042,
+			"yaw": 1.8843,
+			"roll": 0.042
+		},
+		"579b49a401a401ff"
+	],
+	"127258": [
+		7,
+		{
+			"sid": 0,
+			"source": "Automatic Calculation",
+			"variation": -0.0524
+		},
+		"00f3fffff4fdffff"
+	],
+	"127488": [
+		2,
+		{
+			"instance": 1,
+			"speed": 1800,
+			"boostPressure": 20345,
+			"tiltTrim": 50
+		},
+		"01201ccb0032ffff"
+	],
+	"127489": [
+		2,
+		{
+			"instance": 1,
+			"oilPressure": 102733,
+			"oilTemperature": 210,
+			"temperature": 220,
+			"alternatorPotential": 13.1,
+			"fuelRate": 360,
+			"totalEngineHours": 201123,
+			"coolantPressure": 202133,
+			"fuelPressure": 11111111,
+			"discreteStatus1": [],
+			"discreteStatus2": [],
+			"engineLoad": 50,
+			"engineTorque": 100
+		},
+		"0103043408f0551e05100ea3110300e507672bff000000003264"
+	],
+	"127493": [
+		2,
+		{
+			"instance": 0,
+			"transmissionGear": "Forward",
+			"discreteStatus1": 0
+		},
+		"00fcffffffff00ff"
+	],
+	"127496": [
+		5,
+		{
+			"estimatedFuelRemaining": 36,
+			"timeToEmpty": 3600,
+			"distanceToEmpty": 14400
+		},
+		"80ee360000f915002400ffffffff"
+	],
+	"127497": [
+		5,
+		{
+			"instance": 1,
+			"tripFuelUsed": 25,
+			"fuelRateAverage": 7.199999999999999,
+			"fuelRateEconomy": 10.8,
+			"instantaneousFuelEconomy": 14.399999999999999
+		},
+		"01190048006c009000"
+	],
+	"127498": [
+		5,
+		{
+			"instance": 0,
+			"vin": "ABC123456789",
+			"softwareId": "v2.1.3",
+			"ratedEngineSpeed": 3600
+		},
+		"0040380e01414243313233343536373839080176322e312e33"
+	],
+	"127501": [
+		3,
+		{
+			"instance": 7,
+			"indicator1": "On",
+			"indicator3": "Off"
+		},
+		"07cdffffffffffff"
+	],
+	"127503": [
+		6,
+		{
+			"instance": 1,
+			"numberOfLines": 1,
+			"list": [
+				{
+					"line": "Line 1",
+					"acceptability": "Good",
+					"voltage": 120.5,
+					"current": 15.2,
+					"frequency": 60,
+					"realPower": 1800,
+					"reactivePower": 240,
+					"powerFactor": 0.96
+				}
+			]
+		},
+		"0101fc122f98007017ffff08070000f000000060"
+	],
+	"127504": [
+		6,
+		{
+			"instance": 2,
+			"numberOfLines": 3,
+			"list": [
+				{
+					"line": "Line 1",
+					"voltage": 230,
+					"current": 10
+				},
+				{
+					"line": "Line 2",
+					"voltage": 231,
+					"current": 11
+				},
+				{
+					"line": "Line 3",
+					"voltage": 232,
+					"current": 12
+				}
+			]
+		},
+		"0203fcd8596400ffffffffffffffffffffffff7ffd3c5a6e00ffffffffffffffffffffffff7ffea05a7800ffffffffffffffffffffffff7f"
+	],
+	"127505": [
+		6,
+		{
+			"instance": 1,
+			"type": "Fuel",
+			"level": 35,
+			"capacity": 12
+		},
+		"012e2278000000ff"
+	],
+	"127506": [
+		6,
+		{
+			"instance": 1,
+			"dcType": "Battery",
+			"stateOfCharge": 93,
+			"stateOfHealth": 60,
+			"timeRemaining": 12340,
+			"remainingCapacity": 378000
+		},
+		"ff01005d3cce00ffff6900"
+	],
+	"127507": [
+		6,
+		{
+			"instance": 4,
+			"batteryInstance": 1,
+			"operatingState": "Absorption",
+			"chargeMode": "Primary"
+		},
+		"040112ffffff"
+	],
+	"127508": [
+		6,
+		{
+			"instance": 1,
+			"voltage": 12.5,
+			"current": 23.1,
+			"temperature": 290.15
+		},
+		"01e204e7005771ff"
+	],
+	"127509": [
+		6,
+		{
+			"instance": 2,
+			"acInstance": 1,
+			"dcInstance": 3,
+			"operatingState": "Invert",
+			"inverterEnable": "On"
+		},
+		"020103d0"
+	],
+	"127751": [
+		2,
+		{
+			"sid": 0,
+			"connectionNumber": 2,
+			"dcVoltage": 14.2,
+			"dcCurrent": 42.5
+		},
+		"00028e009a1000ff"
+	],
+	"128000": [
+		2,
+		{
+			"leewayAngle": 0.24
+		},
+		"ff6009ffffffffff"
+	],
+	"128259": [
+		2,
+		{
+			"sid": 87,
+			"speedWaterReferenced": 3
+		},
+		"572c01ffffffffff"
+	],
+	"128267": [
+		3,
+		{
+			"sid": 87,
+			"depth": 4.5,
+			"offset": 1
+		},
+		"57c2010000e803ff"
+	],
+	"128275": [
+		6,
+		{
+			"log": 185200,
+			"tripLog": 12345
+		},
+		"ffffffffffff70d3020039300000"
+	],
+	"129025": [
+		2,
+		{
+			"latitude": 32.0631296,
+			"longitude": -75.487264
+		},
+		"00721c13c08e01d3"
+	],
+	"129026": [
+		2,
+		{
+			"cogReference": "True",
+			"cog": 2.1,
+			"sog": 9
+		},
+		"fffc08528403ffff"
+	],
+	"129029": [
+		3,
+		{
+			"sid": 12,
+			"latitude": 1,
+			"longitude": 2,
+			"altitude": -22,
+			"referenceStations": 0,
+			"date": 1,
+			"time": 1.25,
+			"integrity": "No integrity checking"
+		},
+		"0c0100d43000000000c16ff2862300000082dfe40d4700804eb0fefffffffffffcffff7fff7fffffff7f00"
+	],
+	"129033": [
+		3,
+		{
+			"date": 20653,
+			"time": 53993.123
+		},
+		"ad505eb22e20ff7f"
+	],
+	"129038": [
+		4,
+		{
+			"messageId": "Scheduled Class A position report",
+			"repeatIndicator": "Initial",
+			"userId": 367301250,
+			"longitude": -76.3947165,
+			"latitude": 39.1296167,
+			"positionAccuracy": "Low",
+			"raim": "not in use",
+			"timeStamp": 60,
+			"cog": 1.501,
+			"sog": 0.05,
+			"heading": 5.6199,
+			"rateOfTurn": 0,
+			"navStatus": 0,
+			"specialManeuverIndicator": "Not available",
+			"spare18": 0
+		},
+		"018292e415631777d2a7b45217f0a23a0500ffffff87db0000c0f8ff"
+	],
+	"129039": [
+		4,
+		{
+			"messageId": "Standard Class B position report",
+			"repeatIndicator": "Initial",
+			"userId": 367555111,
+			"longitude": -76.4,
+			"latitude": 39.1,
+			"positionAccuracy": "Low",
+			"raim": "not in use",
+			"timeStamp": 60,
+			"cog": 1.2,
+			"sog": 3.4,
+			"heading": 1.1,
+			"regionalApplication": 0,
+			"regionalApplicationB": 0,
+			"unitType": "CS",
+			"integratedDisplay": "No",
+			"dsc": "No",
+			"band": "Top 525 kHz of marine band",
+			"canHandleMsg22": "No",
+			"aisMode": "Autonomous",
+			"aisCommunicationState": "SOTDMA"
+		},
+		"122772e815004976d2c02f4e17f0e02e5401fffffff82a0004feff"
+	],
+	"129040": [
+		4,
+		{
+			"messageId": "Extended Class B position report",
+			"regionalApplication": 0,
+			"regionalApplicationB": 0,
+			"spare25": 0,
+			"repeatIndicator": "Initial",
+			"userId": 367301250,
+			"longitude": -76.3947,
+			"latitude": 39.1296,
+			"positionAccuracy": "Low",
+			"raim": "not in use",
+			"timeStamp": "Not available",
+			"cog": 1.501,
+			"sog": 0.05,
+			"aisTransceiverInformation": "Own information not broadcast",
+			"trueHeading": 5.6199,
+			"typeOfShip": 36,
+			"length": 30,
+			"beam": 7,
+			"positionReferenceFromStarboard": 3.5,
+			"positionReferenceFromBow": 9,
+			"name": "MY VESSEL@@@@@@@@@@@",
+			"dte": "Not available",
+			"aisMode": "Autonomous"
+		},
+		"138292e415081877d200b45217f0a23a050000f02487dbff2c01460023005a004d592056455353454c404040404040404040404001f9"
+	],
+	"129041": [
+		4,
+		{
+			"messageId": "ATON report",
+			"repeatIndicator": "Initial",
+			"userId": 993672085,
+			"longitude": -76.4313882,
+			"latitude": 38.5783333,
+			"positionAccuracy": "Low",
+			"raim": "not in use",
+			"timeStamp": 60,
+			"atonType": 14,
+			"offPositionIndicator": "No",
+			"virtualAtonFlag": "No",
+			"assignedModeFlag": "Autonomous and continuous",
+			"spare": 0,
+			"atonStatus": 0,
+			"atonName": "78A"
+		},
+		"15953b3a3be67e71d22596fe16f0ffffffffffffffff0efe00ff1401373841202020202020202020202020202020"
+	],
+	"129283": [
+		3,
+		{
+			"xte": 0.12,
+			"xteMode": "Autonomous",
+			"navigationTerminated": "No"
+		},
+		"ff300c000000ffff"
+	],
+	"129284": [
+		3,
+		{
+			"sid": 136,
+			"distanceToWaypoint": 12,
+			"courseBearingReference": "True",
+			"perpendicularCrossed": "Yes",
+			"arrivalCircleEntered": "No",
+			"calculationType": "Rhumbline",
+			"etaDate": 20653,
+			"etaTime": 55800,
+			"bearingOriginToDestinationWaypoint": 3.1,
+			"bearingPositionToDestinationWaypoint": 1.23,
+			"originWaypointNumber": 5,
+			"destinationWaypointNumber": 6,
+			"destinationLatitude": 32.0631296,
+			"destinationLongitude": -75.487264,
+			"waypointClosingVelocity": 4
+		},
+		"88b00400004480674221ad5018790c30050000000600000000721c13c08e01d39001"
+	],
+	"129291": [
+		3,
+		{
+			"set": 2.0944,
+			"drift": 1.2,
+			"setReference": "True"
+		},
+		"fffcd0517800ffff"
+	],
+	"129301": [
+		3,
+		{
+			"sid": 0,
+			"timeToMark": 1800,
+			"markType": "Waypoint",
+			"markId": 6
+		},
+		"0040771b00f406000000"
+	],
+	"129302": [
+		6,
+		{
+			"sid": 0,
+			"calculationType": "Great Circle",
+			"bearingReference": "True",
+			"bearingOriginToDestination": 1.5707963267948966,
+			"distance": 111195.0802335329,
+			"originMarkType": "Waypoint",
+			"destinationMarkType": "Waypoint",
+			"originMarkId": 5,
+			"destinationMarkId": 6
+		},
+		"00f05c3d94aba900440500000006000000"
+	],
+	"129539": [
+		6,
+		{
+			"hdop": 1.2,
+			"vdop": 2.08
+		},
+		"ffff7800d000ff7f"
+	],
+	"129540": [
+		6,
+		{
+			"satsInView": 3,
+			"list": [
+				{
+					"prn": 1,
+					"elevation": 0.7854,
+					"azimuth": 1.5708,
+					"snr": 40,
+					"status": "Used"
+				},
+				{
+					"prn": 2,
+					"elevation": 0.5236,
+					"azimuth": 3.141592653589793,
+					"snr": 35,
+					"status": "Used"
+				},
+				{
+					"prn": 3,
+					"elevation": 1.0472,
+					"azimuth": 4.7124,
+					"snr": 42
+				}
+			]
+		},
+		"ffff0301ae1e5c3da00fffffff7ff2027414b87aac0dffffff7ff203e82814b86810ffffff7fff"
+	],
+	"129793": [
+		7,
+		{
+			"messageId": "Base station report",
+			"repeatIndicator": "Initial",
+			"userId": 3669702,
+			"longitude": -122.4194,
+			"latitude": 37.8077,
+			"positionAccuracy": "Low",
+			"raim": "not in use",
+			"gnssType": "Default: undefined"
+		},
+		"04c6fe3700304808b748ff8816fcffffffffffffffffff0f00fcff"
+	],
+	"129794": [
+		6,
+		{
+			"messageId": "Static and voyage related data",
+			"repeatIndicator": "Initial",
+			"userId": 367301250,
+			"imoNumber": 9074729,
+			"callsign": "@@@@@@@",
+			"name": "SOME BOAT@@@@@@@@@@@",
+			"typeOfShip": 52,
+			"length": 30,
+			"beam": 7,
+			"positionReferenceFromStarboard": 3.5,
+			"positionReferenceFromBow": 9,
+			"draft": 4.2,
+			"destination": "BALTIMORE@@@@@@@@@@@",
+			"aisVersionIndicator": "ITU-R M.1371-1",
+			"dte": "Not available"
+		},
+		"058292e41529788a0040404040404040534f4d4520424f41544040404040404040404040342c01460023005a00ffffffffffffa40142414c54494d4f52454040404040404040404040fcff"
+	],
+	"129798": [
+		4,
+		{
+			"messageId": "Standard SAR aircraft position report",
+			"reservedForRegionalApplications": 0,
+			"spare": 0,
+			"repeatIndicator": "Initial",
+			"userId": 111000001,
+			"longitude": -74.006,
+			"latitude": 40.7128,
+			"positionAccuracy": "Low",
+			"raim": "not in use",
+			"timeStamp": "Not available",
+			"cog": 0.7854,
+			"sog": 25.7,
+			"aisTransceiverInformation": "Own information not broadcast",
+			"altitude": 500,
+			"dte": "Not available"
+		},
+		"09c1b99d06a094e3d3c0474418f0ae1e0101ffff2750c3000000c1"
+	],
+	"129799": [
+		3,
+		{
+			"rxFrequency": 156800000,
+			"txFrequency": 156800000,
+			"txPower": 25
+		},
+		"0042ef000042ef00ffffffffffff1900ffffff"
+	],
+	"129802": [
+		5,
+		{
+			"messageId": 14,
+			"repeatIndicator": "Initial",
+			"sourceId": 367301250,
+			"reserved": 1,
+			"spare6": 0,
+			"aisTransceiverInformation": "Own information not broadcast",
+			"safetyRelatedText": "STORM WARNING: SEVERE WEATHER APPROACHING FROM WEST"
+		},
+		"0e8292e41509350153544f524d205741524e494e473a20534556455245205745415448455220415050524f414348494e472046524f4d2057455354"
+	],
+	"129808": [
+		4,
+		{
+			"dscFormat": "Distress",
+			"dscCategory": "Distress",
+			"mmsiOfShipInDistress": {
+				"type": "Buffer",
+				"data": [36, 71, 23, 45, 60]
+			},
+			"natureOfDistress": "Fire",
+			"subsequentCommunicationModeOr2ndTelecommand": "No information",
+			"proposedTxFrequencyChannel": "",
+			"telephoneNumber": "",
+			"list": []
+		},
+		"7070ffffffffff647effffffffffffffffffffffff0201ffffff7fffffff7fffffffff2447172d3cffffffffffffffffffffffffffffffffffffffffffff"
+	],
+	"129809": [
+		6,
+		{
+			"messageId": "Static data report",
+			"repeatIndicator": "Initial",
+			"userId": 367555111,
+			"name": "CLASS B BOAT@@@@@@@@"
+		},
+		"182772e815434c415353204220424f41544040404040404040ffff"
+	],
+	"129810": [
+		6,
+		{
+			"spare13": 0,
+			"messageId": "Static data report",
+			"repeatIndicator": "Initial",
+			"userId": 367555111,
+			"typeOfShip": 36,
+			"callsign": "WDC1234",
+			"length": 10,
+			"beam": 3.2,
+			"positionReferenceFromStarboard": 1.4000000000000001,
+			"positionReferenceFromBow": 8
+		},
+		"182772e815244040404040404057444331323334640020000e005000fffffffff3ffff"
+	],
+	"130306": [
+		2,
+		{
+			"sid": 87,
+			"windSpeed": 1.2,
+			"windAngle": 2.0944,
+			"reference": "Apparent"
+		},
+		"577800d051faffff"
+	],
+	"130310": [
+		5,
+		{
+			"sid": 0,
+			"waterTemperature": 281.2,
+			"outsideAmbientAirTemperature": 291,
+			"atmosphericPressure": 20100
+		},
+		"00d86dac71c900ff"
+	],
+	"130311": [
+		5,
+		{
+			"sid": 0,
+			"temperatureSource": "Outside Temperature",
+			"humiditySource": "Outside",
+			"temperature": 295.15,
+			"humidity": 62.5,
+			"atmosphericPressure": 101300
+		},
+		"00414b73093df503"
+	],
+	"130312": [
+		5,
+		{
+			"instance": 1,
+			"actualTemperature": 281.2,
+			"source": "Exhaust Gas Temperature"
+		},
+		"ff010ed86dffffff"
+	],
+	"130313": [
+		5,
+		{
+			"sid": 0,
+			"instance": 0,
+			"source": "Outside",
+			"actualHumidity": 50
+		},
+		"000001d430ff7fff"
+	],
+	"130314": [
+		5,
+		{
+			"sid": 0,
+			"instance": 100,
+			"source": "Atmospheric",
+			"pressure": 103047.8
+		},
+		"0064004eb90f00ff"
+	],
+	"130316": [
+		5,
+		{
+			"sid": 0,
+			"instance": 0,
+			"source": "Sea Temperature",
+			"temperature": 281.2
+		},
+		"000000704a04ffff"
+	],
+	"130576": [
+		2,
+		{
+			"portTrimTab": 50,
+			"starboardTrimTab": -25
+		},
+		"32e7ffffffffffff"
+	],
+	"130577": [
+		3,
+		{
+			"sid": 0,
+			"dataMode": "Autonomous",
+			"cogReference": "True",
+			"cog": 1.571,
+			"heading": 1.396
+		},
+		"c0005e3dffff8836ffffffffffff"
+	],
+	"130578": [
+		2,
+		{
+			"longitudinalSpeedWaterReferenced": 4.125,
+			"transverseSpeedWaterReferenced": -0.75
+		},
+		"1d1012fdff7fff7fff7fff7f"
+	]
+}

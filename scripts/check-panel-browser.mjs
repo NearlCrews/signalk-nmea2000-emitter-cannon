@@ -391,6 +391,17 @@ const server = createServer((request, response) => {
 		json(response, {
 			pluginRunning: true,
 			nmea2000Ready: true,
+			busWriterAttached: true,
+			output: {
+				dryRun: false,
+				attempted: 42,
+				accepted: 42,
+				rejected: 0,
+				failed: 0,
+				previewed: 0,
+				messagesPerSecond: 1.5,
+				estimatedBusPercent: 0.1,
+			},
 			enabledCount: enabledKeys.size,
 			totalConversions: meta.length,
 			perConversion: meta.map(({ key, title }) => ({
@@ -556,12 +567,50 @@ try {
 		throw new Error(`fresh shared UI theme did not select ${HOST_THEME_CHOICE}`);
 	}
 	await assertAccessible(page, "initial configuration panel");
+	const globalToggle = page.getByRole("button", { name: /Global settings/ });
+	await globalToggle.press("Enter");
+	const preview = page.getByRole("checkbox", { name: /Dry run/ });
+	await preview.press("Space");
+	if (!(await preview.isChecked())) throw new Error("Keyboard dry run failed");
+	await assertAccessible(page, "dry run and encoder settings");
+	await preview.press("Space");
+	await globalToggle.press("Enter");
 	const setupButton = page.getByRole("button", { name: "Setup wizard" });
 	// Conversion rows name their disclosure after the row wrapper, so the
 	// toggle is `#skn-row-<key>-trigger` and the editor region it controls is
 	// `#skn-row-<key>-panel`. Both come from the shared disclosure hook.
 	const rowToggle = (key) => page.locator(`#skn-row-${key}-trigger`);
 	const rowEditor = (key) => page.locator(`#skn-row-${key}`);
+	// The model lookup uses the production catalog. Comparing a receiver
+	// must never opt the user into output.
+	await clickCentered(page.getByRole("tab", { name: /^AIS/ }));
+	await rowToggle("AIS").waitFor();
+	if (await page.getByRole("button", { name: "Enable all", exact: true }).count())
+		throw new Error("AIS requires individual opt-in");
+	await clickCentered(page.getByRole("tab", { name: /^Navigation/ }));
+	const speedRow = rowEditor("VESSEL_SPEED_COMPONENTS");
+	const speedEnabled = speedRow.getByRole("checkbox");
+	const initialSpeedEnabled = await speedEnabled.isChecked();
+	await rowToggle("VESSEL_SPEED_COMPONENTS").click();
+	const receiver = speedRow.getByRole("combobox", { name: "Receiver model" });
+	await receiver.selectOption("FI-70");
+	await speedRow.getByText("PGN 130578: receive listed", { exact: true }).waitFor();
+	await speedRow.getByText(/specifications omit/).waitFor();
+	await receiver.selectOption("i70s");
+	await speedRow.getByText("PGN 130578: not listed", { exact: true }).waitFor();
+	await receiver.selectOption("NSS evo3S");
+	await speedRow.getByText("PGN 130578: receive and transmit listed", { exact: true }).waitFor();
+	await page.setViewportSize({ width: 320, height: 800 });
+	await receiver.selectOption("GPSMAP 7x3/9x3/12x3/15x3/16x3");
+	await speedRow.getByText(/v16, 2026-09/).waitFor();
+	if ((await root.evaluate((el) => el.scrollWidth - el.clientWidth)) > 1)
+		throw new Error("receiver model lookup overflows at 320px");
+	await assertAccessible(page, "receiver model lookup");
+	await page.setViewportSize({ width: 1280, height: 900 });
+	if ((await speedEnabled.isChecked()) !== initialSpeedEnabled) {
+		throw new Error("receiver model lookup changed conversion enablement");
+	}
+	await rowToggle("VESSEL_SPEED_COMPONENTS").click();
 	await page.getByRole("tab", { name: /Electrical/ }).click();
 	await rowToggle("BATTERY").click();
 	await page.getByText("Battery mapping", { exact: true }).waitFor();
@@ -700,15 +749,12 @@ try {
 	if (seaSourceRequestCount !== 2)
 		throw new Error("publisher lookup retry did not issue a request");
 
-	// One explicit choice proves the selector the shell renders commits a theme
-	// to this panel's root. Night is the one this panel cares about most: it is
-	// the red-preserving theme a helm reads after dark.
-	const NIGHT_THEME_CHOICE = "night";
-	await themeRadio(NIGHT_THEME_CHOICE).click();
-	if ((await root.getAttribute("data-snui-theme")) !== "night") {
-		throw new Error(`${NIGHT_THEME_CHOICE} theme did not update the panel root`);
+	for (const theme of ["light", "dark", "night"]) {
+		await themeRadio(theme).click();
+		if ((await root.getAttribute("data-snui-theme")) !== theme)
+			throw new Error(`${theme} did not update the panel root`);
+		await assertAccessible(page, theme);
 	}
-
 	await page.setViewportSize({ width: 320, height: 800 });
 	await page.evaluate(
 		() =>

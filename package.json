@@ -16,7 +16,7 @@
 	],
 	"scripts": {
 		"build": "npm run clean:build && npm run build:plugin && npm run build:panel",
-		"build:plugin": "esbuild src/index.ts --bundle --platform=node --target=node22 --format=esm --minify-syntax --minify-whitespace --outfile=dist/index.mjs --external:rxjs",
+		"build:plugin": "esbuild src/index.ts --bundle --platform=node --target=node22 --format=esm --minify --outfile=dist/index.mjs --external:rxjs",
 		"build:panel": "webpack --config webpack.config.cjs --json=.panel-stats.json",
 		"build:watch": "npm run clean:build && npm run build:plugin -- --sourcemap=linked --watch",
 		"test": "vitest run",
@@ -51,7 +51,8 @@
 		"audit:full": "npm audit --json | node scripts/check-audit.mjs",
 		"audit:policy": "node scripts/test-audit-policy.mjs",
 		"audit:runtime": "npm audit --omit=dev --audit-level=high",
-		"verify:commit": "npm run lint && npm run ci:workflows && npm run check:federation && npm run cruise && npm run deadcode",
+		"check:pgns": "node scripts/check-pgn-definitions.mjs",
+		"verify:commit": "npm run lint && npm run check:pgns && npm run ci:workflows && npm run check:federation && npm run cruise && npm run deadcode",
 		"verify:fast": "npm run verify:commit && npm run check && npm run check:ts6",
 		"verify": "npm run verify:fast && npm run test:coverage && npm run build && npm run test:panel && npm run size",
 		"verify:browser": "npm run verify && npm run test:panel:browser",
@@ -123,6 +124,7 @@
 		"@canboat/canboatjs": "^3.20.0",
 		"@canboat/ts-pgns": "^1.11.18",
 		"@playwright/test": "1.66.1",
+		"@signalk/server-admin-ui-dependencies": "^2.34.1",
 		"@signalk/server-api": "^2.38.0",
 		"@sinclair/typebox": "^0.34.52",
 		"@size-limit/file": "14.3.0",
@@ -153,7 +155,7 @@
 		"typescript-eslint": "8.77.0",
 		"vitest": "5.1.2",
 		"webpack": "5.114.3",
-		"webpack-cli": "^7.3.3"
+		"webpack-cli": "^7.3.4"
 	},
 	"overrides": {
 		"katex": "0.19.1",
@@ -180,7 +182,7 @@
 		"es5-ext": false,
 		"esbuild@0.28.2": true
 	},
-	"packageManager": "npm@12.0.2",
+	"packageManager": "npm@12.2.3",
 	"size-limit": [
 		{
 			"name": "Plugin bundle",

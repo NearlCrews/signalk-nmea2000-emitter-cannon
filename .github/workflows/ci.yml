@@ -30,15 +30,15 @@ jobs:
         with:
           node-version: 24
           cache: npm
-      - run: npx --yes npm@12.0.2 ci
+      - run: npx --yes npm@12.2.3 ci
       # Normally under two minutes. Some runners get an Ubuntu mirror so slow that this has taken over
       # twenty, so stop early: a rerun gets another machine.
       - run: npx playwright install --with-deps chromium webkit
         timeout-minutes: 5
-      - run: npx --yes npm@12.0.2 run verify:browser
-      - run: npx --yes npm@12.0.2 run package:check
-      - run: npx --yes npm@12.0.2 run audit:runtime
-      - run: npx --yes npm@12.0.2 run audit:policy
+      - run: npx --yes npm@12.2.3 run verify:browser
+      - run: npx --yes npm@12.2.3 run package:check
+      - run: npx --yes npm@12.2.3 run audit:runtime
+      - run: npx --yes npm@12.2.3 run audit:policy
 
   engines-floor:
     name: Build and test on Node 22.22.2
@@ -52,9 +52,9 @@ jobs:
         with:
           node-version: 22.22.2
           cache: npm
-      - run: npx --yes npm@12.0.2 ci
-      - run: npx --yes npm@12.0.2 run build
-      - run: npx --yes npm@12.0.2 test
+      - run: npx --yes npm@12.2.3 ci
+      - run: npx --yes npm@12.2.3 run build
+      - run: npx --yes npm@12.2.3 test
 
   signalk-admin:
     name: Signal K ${{ matrix.signalk-server }} Admin mounts the panel
@@ -74,11 +74,11 @@ jobs:
         with:
           node-version: 24
           cache: npm
-      - run: npx --yes npm@12.0.2 ci
+      - run: npx --yes npm@12.2.3 ci
       - run: npx playwright install --with-deps chromium
         timeout-minutes: 5
-      - run: npx --yes npm@12.0.2 run build
-      - run: npx --yes npm@12.0.2 run pack:release
+      - run: npx --yes npm@12.2.3 run build
+      - run: npx --yes npm@12.2.3 run pack:release
       - name: Install the packed plugin in Signal K ${{ matrix.signalk-server }}
         env:
           SIGNALK_SERVER_VERSION: ${{ matrix.signalk-server }}
@@ -96,7 +96,8 @@ jobs:
             npm install "$tarball" --ignore-scripts
           )
           node scripts/link-signalk-admin.mjs "$host"
-          echo '{"enabled":true,"configuration":{}}' > "$host/plugin-config-data/signalk-nmea2000-emitter-cannon.json"
+          SIGNALK_NODE_MODULES="$host/node_modules" npx --yes npm@12.2.3 test -- src/test/aisWire.test.ts
+          echo '{"enabled":true,"configuration":{"dryRun":true}}' > "$host/plugin-config-data/signalk-nmea2000-emitter-cannon.json"
       - name: Start Signal K and mount the production panel in its Admin
         env:
           PORT: 3000
@@ -117,7 +118,7 @@ jobs:
             fi
             sleep 2
           done
-          if [ "$ready" != true ] || ! npx --yes npm@12.0.2 run test:integration; then
+          if [ "$ready" != true ] || ! npx --yes npm@12.2.3 run test:integration; then
             cat "$RUNNER_TEMP/signalk.log"
             exit 1
           fi

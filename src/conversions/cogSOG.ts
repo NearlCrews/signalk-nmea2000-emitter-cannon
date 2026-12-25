@@ -1,10 +1,11 @@
-import {
-	MAX_N2K_SPEED_MPS,
-	N2K_BROADCAST_DST,
-	N2K_DEFAULT_PRIORITY,
-	N2K_DEFAULT_SID,
-} from "../constants.js";
-import type { ConversionCallback, ConversionModule, SignalKApp } from "../types/index.js";
+import { MAX_N2K_SPEED_MPS, N2K_BROADCAST_DST, N2K_DEFAULT_PRIORITY } from "../constants.js";
+import type {
+	ConversionCallback,
+	ConversionModule,
+	SignalKApp,
+	StreamInput,
+} from "../types/index.js";
+import { FIX_STALE_MS, GnssFixSid, sameSample } from "../utils/gnssFixSid.js";
 import { toFiniteInRange, toUnsignedAngle, toValidNumber } from "../utils/validation.js";
 
 // A held course is only sent below this speed (about 2 knots). Receivers blank
@@ -16,9 +17,13 @@ const DEGREES_TO_RADIANS = Math.PI / 180;
 
 export default function createCogSogConversion(
 	_app: SignalKApp,
+	gnss = new GnssFixSid(),
 ): ConversionModule<[number | null, number | null]> {
 	let holdCourse = false;
 	let heldCourse = 0;
+	let heldSource: string | undefined;
+	let initialCourse = 0;
+	let inputs: readonly (StreamInput | undefined)[] = [];
 
 	return {
 		title: "COG and SOG (PGN 129026)",
@@ -26,9 +31,15 @@ export default function createCogSogConversion(
 		category: "navigation",
 		presets: ["basic-nav"],
 		keys: ["navigation.courseOverGroundTrue", "navigation.speedOverGround"],
+		timeouts: [FIX_STALE_MS, FIX_STALE_MS],
+		onStreamInputs: (metadata) => {
+			inputs = metadata;
+		},
 		onOptionsLoaded: (options) => {
 			holdCourse = options.emptyCourse === "hold";
-			heldCourse = (toFiniteInRange(options.initialCourse, 0, 359) ?? 0) * DEGREES_TO_RADIANS;
+			initialCourse = (toFiniteInRange(options.initialCourse, 0, 359) ?? 0) * DEGREES_TO_RADIANS;
+			heldSource = undefined;
+			heldCourse = initialCourse;
 		},
 		callback: ((course: number | null, speed: number | null) => {
 			let validCourse = toValidNumber(course);
@@ -41,12 +52,20 @@ export default function createCogSogConversion(
 				return [];
 			}
 
+			const [courseInput, speedInput] = inputs;
+			const sample =
+				validCourse === null
+					? speedInput
+					: validSpeed === null || sameSample(courseInput, speedInput)
+						? courseInput
+						: undefined;
 			if (validCourse !== null) {
+				heldSource = courseInput?.source;
 				heldCourse = validCourse;
 			} else if (holdCourse && validSpeed !== null && validSpeed < MAX_HELD_COURSE_SPEED_MPS) {
 				// Some displays, the Garmin GMI 20 among them, treat a missing course
 				// as a lost GPS, so a moored boat raises alarms on a good fix.
-				validCourse = heldCourse;
+				validCourse = heldSource === speedInput?.source ? heldCourse : initialCourse;
 			}
 
 			return [
@@ -55,7 +74,7 @@ export default function createCogSogConversion(
 					pgn: 129026,
 					dst: N2K_BROADCAST_DST,
 					fields: {
-						sid: N2K_DEFAULT_SID,
+						sid: gnss.current(sample),
 						cogReference: "True",
 						// COG is an unsigned [0, 2pi) field; see toUnsignedAngle.
 						cog: toUnsignedAngle(validCourse),
@@ -74,7 +93,6 @@ export default function createCogSogConversion(
 						pgn: 129026,
 						dst: 255,
 						fields: {
-							sid: 87,
 							cogReference: "True",
 							cog: 2.1,
 							sog: 9,
@@ -90,7 +108,6 @@ export default function createCogSogConversion(
 						pgn: 129026,
 						dst: 255,
 						fields: {
-							sid: 87,
 							cogReference: "True",
 							sog: 5.5,
 						},
@@ -105,7 +122,6 @@ export default function createCogSogConversion(
 						pgn: 129026,
 						dst: 255,
 						fields: {
-							sid: 87,
 							cogReference: "True",
 							cog: 1.57,
 						},
@@ -122,7 +138,6 @@ export default function createCogSogConversion(
 						pgn: 129026,
 						dst: 255,
 						fields: {
-							sid: 87,
 							cogReference: "True",
 							cog: 5.7832,
 							sog: 5,
@@ -141,7 +156,6 @@ export default function createCogSogConversion(
 						pgn: 129026,
 						dst: 255,
 						fields: {
-							sid: 87,
 							cogReference: "True",
 							cog: 2,
 							sog: 0,
@@ -159,7 +173,6 @@ export default function createCogSogConversion(
 						pgn: 129026,
 						dst: 255,
 						fields: {
-							sid: 87,
 							cogReference: "True",
 							sog: 0,
 						},

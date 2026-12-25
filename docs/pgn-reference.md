@@ -6,16 +6,20 @@ owned by this plugin. Standard fields, ranges, and enum values are validated
 against the bundled Canboat definitions.
 Display support remains model-specific and should be checked against the
 receiving device's PGN list. The [vendor receive lists](#vendor-receive-lists)
-section summarizes what Garmin, Raymarine, B&G, and Furuno publish, and each
-conversion's editor in the configuration panel shows the same summary as one
-badge per vendor.
+section explains the model lookup and summary badges. See the
+[receiver profiles and sources](receivers.md) for specific devices and
+firmware restrictions.
 
 Immediately before emission, `withCanonicalPgnPriority()` applies the priority
-declared by the Canboat 7.1.0 database. PGNs for which Canboat does not declare
+declared by the CANboat 10.1.0 database. PGNs for which Canboat does not declare
 a priority keep the value supplied by their conversion. PGN 65288 is
 variant-specific: this plugin emits the SeaTalk Alarm variant at priority 7.
 This centralized boundary prevents individual conversion defaults from
 silently drifting away from the current PGN definitions.
+
+See [wire checks and provider limitations](wire-checks.md) for priority, packet
+length, reference intervals and provider differences. See [freshness and resend](output-safety.md#freshness-and-resend)
+for depth offsets and GNSS fix association.
 
 ## Navigation and Positioning
 
@@ -62,10 +66,10 @@ advertise unreliable route transfer. PGN 129284 continues to carry active
 next-waypoint navigation data.
 
 `VESSEL_SPEED_COMPONENTS` maps the canonical longitudinal and transverse
-water-referenced paths in SI meters per second. The newest Garmin chartplotter
-lists, the Raymarine Axiom, B&G Zeus3S and Vulcan, and Furuno TZtouch lists
-receive PGN 130578; older Garmin models, the Raymarine i70s, and the Furuno
-FI-70 do not.
+water-referenced paths in SI meters per second. ECHOMAP Ultra 2,
+Axiom, Zeus3S, Vulcan and the reviewed TZtouch displays list 130578 as input.
+FI-70 section 5.3 also includes it, although the specification summary omits
+it. The i70s list omits it.
 
 `DISTANCE_LOG` emits the total and trip values from `navigation.log` and
 `navigation.trip.log`. Some instruments reset a trip log by sending a directed
@@ -104,16 +108,14 @@ PGN 129793; Garmin's lists do not. The own-vessel
 conversions in `aisExtended.ts` use the normal per-path source filters available
 in the configuration panel.
 
-> **Note on PGN 129802 (AIS Safety Related Broadcast).** ITU-R M.1371 limits AIS
-> safety broadcasts to vessels with a licensed AIS transceiver whose MMSI
-> matches the one published on the bus. Some jurisdictions also require a ship
-> station license (e.g. FCC in the US). The `AIS_SAFETY_MESSAGE` conversion is
-> disabled by default; confirm local rules permit transmit on AIS frequencies
-> before enabling. The plugin also requires an upstream Signal K provider
-> publishing `communication.ais.safetyMessage` and a self MMSI on the vessel
-> before any PGN 129802 frame is emitted.
+Enable each AIS conversion individually. Confirm the sender and downstream
+equipment before forwarding safety text. See [AIS and DSC](ais-wire.md) for
+the supported alphabet, report flags, event requirements and the raw
+27-byte PGN 129793 output.
 
 ## Engine and Propulsion
+
+See [engine alarms](engine.md) for the 24 status flags in PGN 127489.
 
 | PGN | Description | Module |
 | -------- | ------------- | -------- |
@@ -159,8 +161,8 @@ either PGN 127489 (Fuel Flow Rate) or PGN 127497 (Fuel Used), plus PGN 129026
 with GNSS for Distance to Empty. Configure and enable `ENGINE_PARAMETERS` or
 `ENGINE_TRIP`, plus `COG_SOG`, when this plugin must provide those messages.
 
-Only Raymarine lists PGN 127496 as received (the Axiom and the i70s). The
-current Garmin, B&G, Furuno, and Maretron lists omit it. Confirm support and
+Axiom, Element, i70 and i70s list PGN 127496 as received. The other
+reviewed profiles omit it. Confirm support and
 prerequisites for the receiver model and firmware in use.
 
 ## Environmental
@@ -173,7 +175,7 @@ prerequisites for the receiver model and firmware in use.
 | 130312 | Temperature (exhaust and general-purpose sources) | `engineParameters.ts`, `temperature.ts` | Deprecated, replaced by 130316 |
 | 130313 | Humidity (inside/outside) | `humidity.ts` | Current |
 | 130314 | Actual Pressure (atmospheric) | `pressure.ts` | Current |
-| 130316 | Temperature, Extended Range | `temperature.ts` | Current (preferred by modern Garmin) |
+| 130316 | Temperature, Extended Range | `temperature.ts` | Current |
 
 **Recommended for new installs**: enable the `TEMPERATURE2_*` (PGN
 130316), `HUMIDITY_OUTSIDE` (PGN 130313), `PRESSURE` (PGN 130314), `WIND` /
@@ -203,18 +205,17 @@ Products (September 2021) reads water temperature from PGN 130310, 130311, or
 therefore show no water temperature from `TEMPERATURE2_SEA` alone, so the
 Environmental preset also enables `TEMPERATURE_SEA`, the one PGN 130312
 conversion it turns on. When you enable conversions one at a time instead,
-enable `TEMPERATURE_SEA` by hand for a Garmin display. Current Garmin receive
+enable `TEMPERATURE_SEA` by hand for a Garmin display. The reviewed Garmin chartplotter
 lists include PGN 130316 without saying which temperature sources each model
 renders, so confirm the behavior on the model and firmware in use. Displays
 that read both frames see the same sensor, source type, and instance on each.
 
-**Raymarine i70 and i70s environmental data**: Raymarine's
-[supported-PGN list](https://docs.raymarine.com/87425/en-US/latest/SupportedNMEA2000PGNlist-AA8295AC.html)
-includes PGNs 130310, 130311, 130312, and 130316 as received messages, and
-lists neither PGN 130313 nor PGN 130314. PGN 130311 is therefore the i70s
-path for outside humidity and atmospheric pressure, which matches field
-testing that found it the reliable combined path for outside temperature,
-outside humidity, and atmospheric pressure. Enable
+**Raymarine i70 and i70s environmental data**. The
+[i70](https://docs.raymarine.com/87425/en-US/latest/SupportedNMEA2000PGNlist-AA8295AC.html)
+and [i70s](https://docs.raymarine.com/87420/en-US/latest/SupportedNMEA2000PGNlist-AA8295AC.html)
+manuals list 130310, 130311, 130312 and 130316 for reception and omit
+130313 and 130314. Previous field reports describe 130311 working for
+outside temperature, humidity and atmospheric pressure. Enable
 `ENVIRONMENT_PARAMETERS`, map the desired Signal K sources, and select the
 temperature and humidity source types in its editor. The conversion prefers
 `environment.outside.relativeHumidity` over the legacy
@@ -229,7 +230,7 @@ the emitted NMEA 2000 source enum (for example `Inside Temperature` or
 the conversion ships with. The instance (an 8-bit value, clamped to 0 to 252)
 distinguishes multiple sensors that share a source type.
 
-**Raymarine Axiom and i70 field-tested setup**: tested installations rendered
+**Raymarine Axiom and i70 field reports**. Some installations rendered
 the `Inside Temperature` temperature source and the `Inside` humidity source,
 and separated multiple sensors by instance (0 to 9). Model and firmware
 behavior can vary. The one-click
@@ -301,8 +302,8 @@ the bundled Canboat database. Enable them only
 when the receiving equipment requires them.
 
 The `BATTERY` module emits both PGN 127506 and PGN 127508 by design. The
-current Garmin, Raymarine, and B&G lists include both PGNs, as does the Furuno
-TZT X series; the Furuno TZtouch3 F series and the FI-70 list neither. PGN 127508 carries voltage, current, and
+reviewed Garmin chartplotters, Axiom, Zeus3S, Vulcan, TZtouch3 F models
+and TZT X displays list both as inputs. FI-70 lists neither. PGN 127508 carries voltage, current, and
 temperature. PGN 127506 carries state-of-charge, state-of-health, and
 time-remaining. Leave both `BATTERY` PGNs enabled unless the exact receiving
 device documentation says otherwise. `SOLAR` emits PGN 127508 only, one frame
@@ -329,9 +330,8 @@ and anything else goes out as not available. A state does not expire: many
 switch providers publish only when a switch changes, so the bank keeps
 reporting the last state Signal K holds, the way the Signal K data model does.
 The conversion only reports: it sends no PGN 127502 switch command.
-Every current Garmin chartplotter list and the B&G Zeus3S and Vulcan list PGN
-127501, as part of their own digital switching. No vendor documents whether a
-display shows a bank from another sender, so confirm on the display, and give
+The reviewed Garmin chartplotters, B&G Zeus3S and Vulcan, and Furuno TZT X
+list PGN 127501. Confirm that the display shows third-party switch banks and give
 each bank an instance no switching device on the bus already uses.
 
 `DC_VOLTAGE_CURRENT` reports a DC source that is not a battery, such as an
@@ -361,9 +361,9 @@ reaches either conversion.
 
 `TIME_DATE` reads the canonical UTC `navigation.datetime` path and leaves the
 PGN 129033 local-offset field unavailable because Signal K does not publish
-that offset. Raymarine, B&G, and Furuno lists include PGN 129033. Current Garmin
-lists omit it, and Garmin's technical reference takes the chartplotter's time
-and date from PGN 129029, which `GPS` emits.
+that offset. Axiom, Zeus3S and FI-70 list PGN 129033 as input. Element lists
+it as transmit only. The reviewed Garmin lists omit it. Garmin's technical
+reference lists PGNs 129026 and 129029 for time of day.
 
 `dscCalls.ts` re-emits decoded inbound DSC distress traffic onto the NMEA 2000
 bus; it does not synthesize distress calls. The conversion reads
@@ -385,7 +385,7 @@ values before they reach the mapper. This prevents a recognized PGN 129808
 input from being emitted back onto the same bus. An optional publisher pin can
 further restrict the input to an off-bus VHF integration. Leave `DSC_CALLS`
 disabled when no DSC-aware non-NMEA 2000 provider publishes the three required
-paths.
+paths in one update. A separate update for each path is insufficient.
 
 ## Vendor-Specific
 
@@ -395,7 +395,7 @@ paths.
 | 126720 | Raymarine Display Brightness | `raymarineBrightness.ts` |
 
 Raymarine's published PGN lists omit proprietary messages, so support for both
-rests on field reports. The LightHouse 4 Axiom documentation names PGNs 126983
+requires model-specific verification. The LightHouse 4 Axiom documentation names PGNs 126983
 and 126985 (from LightHouse 4.8.164) and PGN 127489 as its alert sources, so
 prefer the `NOTIFICATIONS` conversion on Axiom displays and keep
 `RAYMARINE_ALARMS` for older SeaTalk equipment that needs it.
@@ -418,51 +418,17 @@ broadcast includes them. Other output providers may not answer the request.
 
 ## Vendor receive lists
 
-These are the official receive lists read on 2026-10-17. A PGN missing from a
-list does not prove a display ignores it, and a listed PGN does not prove every
-field renders. In the configuration panel, a vendor badge reads listed when
-every documented model below receives the conversion's PGNs, limited when only
-some models do or the vendor reads only part of the data, and not listed when
-none do. `src/api/vendorSupport.ts` holds the table, and a test fails when a
-conversion emits a PGN that was not checked against it.
+The [receiver guide](receivers.md) links the exact manuals used for Garmin,
+Raymarine, B&G, Furuno, Simrad, Lowrance, Humminbird and Maretron. Choose a model in
+the conversion editor to see each PGN's receive and transmit directions.
+A listed PGN does not establish field rendering or hardware verification.
 
-| Vendor | Models | Document | Revision |
-| -------- | ------------- | -------- | -------- |
-| Garmin | GPSMAP 8400/8600/8700, 16x3 to 7x3, 9000 and 9500, 8x10 to 8x16, 10x2 and 12x2, and ECHOMAP Ultra 2 | "NMEA 2000 PGN Information" in each owner's manual or installation instructions on manuals.garmin.com | August 2024 to September 2026 |
-| Garmin | All chartplotters | [Technical Reference for Garmin NMEA 2000 Products](https://www8.garmin.com/manuals/webhelp/GUID-1415AAD0-FE63-42A6-8F8D-DB713D616122/EN-US/Technical_Reference_for_Garmin_NMEA_2000_Products_EN-US.pdf) | v1, September 2021 |
-| Raymarine | Axiom family on LightHouse 4 | [NMEA 2000 PGN support](https://docs.raymarine.com/81406/en-US/latest/NMEA2000PGNSupport-946047B8.html) | Document 81406, revision 30 |
-| Raymarine | i70s | [Supported NMEA 2000 PGN list](https://docs.raymarine.com/87425/en-US/latest/SupportedNMEA2000PGNlist-AA8295AC.html) | Document 87425, revision 2 |
-| Raymarine | Element (context only) | [NMEA 2000 PGNs](https://docs.raymarine.com/81388/en-US/latest/NMEA2000PGNs-09B8DE01.html) | Document 81388, revision 18 |
-| B&G | Zeus3S and Vulcan | Zeus3S Installation Manual 988-12599-002 and the Vulcan Series Installation Manual, PGN appendix | 2020 and 2021 |
-| Furuno | TZtouch3 TZT12F, TZT16F, and TZT19F | Installation Manuals IME-45100, IME-45110, and IME-45120 | Revisions C and D1 |
-| Furuno | TZT10X, TZT13X, TZT16X, TZT22X, and TZT24X | Installation Manuals IME-45260 and IME-45240 | November 2024 |
-| Furuno | FI-70 | Product specification sheet | Undated |
-| Maretron | DSM410 (context only) | User's Manual | Revision 1.7.2, 2017 |
-
-What the lists show:
-
-- Every vendor lists the core navigation, engine, tank, AIS position, wind,
-  and temperature PGNs.
-- Garmin lists none of PGNs 127496, 127497 (its chartplotters transmit it),
-  127751, 129033, 129291, 129301, 129302, and 129793. The newest three Garmin lists move PGN
-  127258 to the transmit table, drop PGN 130577, and add PGN 130578.
-- Raymarine lists none of PGNs 127252, 127501, 128000, 129302, and 129799.
-  The Axiom lists PGN 127258 as transmit only and is the only Raymarine list
-  with PGNs 127751 and 129793, and the i70s lacks PGNs 126983, 126985, 126992,
-  130313, and 130314.
-- B&G lists none of PGNs 126983, 126985, 127496, 127497, 127498, 127751,
-  128000, 129291, 129301, 129302, and 129799. The Simrad and Lowrance lists for the
-  same platform could not be read and are not verified.
-- Furuno lists none of PGNs 126983, 126985, 127496, 127501, 127504, 127507,
-  127509, 127751, 128000, 128275, 129301, 129302, 129539, and 129799. The FI-70
-  lacks PGNs 129793 and 130314.
-- The Maretron DSM410 list includes no AIS PGNs and no standard alerts; its
-  alerts are proprietary.
-- No receive list was found for Garmin GNX instruments, GHC autopilots, or the
-  Reactor CCU; B&G Triton2 or H5000; Simrad NSX or NSS; Lowrance HDS or Elite;
-  Raymarine Alpha, EV-1, or p70s; Furuno NavPilot; Humminbird; Mercury
-  VesselView; or Yamaha Helm Master. Only bus captures can settle what those
-  devices read.
+In the comparison view, each badge describes only the reviewed models.
+Listed means all their receive tables include every data PGN in the
+conversion. Limited indicates partial coverage or a field restriction.
+Not listed means none of those tables includes the input. See
+`src/api/receiverProfiles.ts` for the directional lists and
+`src/api/vendorSupport.ts` for the summaries.
 
 ## Evaluated but Deferred
 
@@ -474,13 +440,13 @@ What the lists show:
   lifecycle handling, and directed request behavior that the current plugin
   does not expose reliably.
 - **PGNs 127510, 127511, and 127513**, the charger, inverter, and battery
-  configuration frames, are complete in Canboat but omitted from the Garmin,
-  B&G, and Furuno receive lists; only the Raymarine Axiom lists them. Signal K also lacks enough canonical control,
+  configuration frames, appear in the Axiom receive list. Maretron DSM410
+  also lists 127513. Signal K lacks enough canonical control,
   chemistry, equalization, load-sense, and efficiency fields to populate them
   without guessing.
 - **PGNs 127490, 127491, 127494, 127495, 128002, 128003, and 128780**, covering
-  electric-drive, energy-storage, and linear-actuator data, appear in eight of
-  the nine current Garmin chartplotter lists and, except PGN 127495, in the
+  electric-drive, energy-storage, and linear-actuator data, appear in
+  the ECHOMAP Ultra 2 list and, except PGN 127495, in the
   Raymarine Axiom list. Canboat still marks their fields, field lengths,
   resolution, and intervals incomplete, so emitting them would depend on
   unstable wire definitions.
@@ -498,16 +464,15 @@ What the lists show:
   are received by the Raymarine Axiom, and Victron has moved its own output
   from PGNs 127503 and 127507 to PGNs 127744 and 127750. Canboat lacks only
   their transmit intervals, but the Axiom also receives PGNs 127503, 127504,
-  127507, and 127509, which the plugin already sends with the same data, and no
-  other vendor list includes the newer frames. They would add a second copy of
-  each reading for one receiver.
+  127507, and 127509, which the plugin already sends. Check for duplicate
+  readings before considering the newer PGNs.
 - **PGN 129044, Datum**, is complete in Canboat and listed by the older Garmin
   chartplotters and Raymarine. Every position this plugin emits is WGS 84,
   which receivers assume without the frame, so it adds little.
 - **PGNs 129538, 129542, 129545, 129547, 129550, and 129551**, the GNSS control,
   integrity, and differential correction frames, are received by several
   displays, but Signal K has no source for their fields.
-- **PGN 127237, Heading/Track Control**, is received by every vendor. It carries
+- **PGN 127237, Heading/Track Control**, appears in several receive lists. It carries
   autopilot commands and status, and a non-autopilot source emitting it could
   confuse or steer an autopilot, so the plugin deliberately does not emit it.
 
@@ -520,9 +485,9 @@ Signal K deltas (any plugin or device) --> Signal K server bus
                                                 |
                                           conversion module callback (SK paths --> N2K fields)
                                                 |
-                                          plugin manager (debounce, freshness check, resend timer)
+                                          plugin manager (sample window, freshness check, resend timer)
                                                 |
-                                          app.emit("nmea2000JsonOut", { prio, pgn, dst, fields })
+                                          nmea2000JsonOut (129793 uses nmea2000out)
                                                 |
                                           Signal K NMEA 2000 provider (e.g. canbus-canboatjs)
                                                 |

@@ -2,7 +2,7 @@ import type * as React from "react";
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import type { ConversionMetadata } from "../../api/types.js";
 import { emptyConversionConfig } from "../../config/defaults.js";
-import type { PresetTag } from "../../config/enums.js";
+import { type PresetTag, requiresIndividualOptIn } from "../../config/enums.js";
 import { migrateLegacyConfig } from "../../config/migrate.js";
 import { RAYMARINE_EXTRAS_PATCH } from "../../config/raymarinePreset.js";
 import type { Config, ConversionConfig } from "../../config/schema.js";
@@ -16,6 +16,8 @@ export type Action =
 	| { type: "setResend"; key: string; ms: number }
 	| { type: "setSource"; key: string; path: string; source: string }
 	| { type: "setExtras"; key: string; extras: Record<string, unknown> }
+	| { type: "setEncoder"; value: boolean }
+	| { type: "setDryRun"; value: boolean }
 	| { type: "setGlobalResend"; ms: number }
 	| { type: "setAdvisor"; advisor: Config["advisor"] }
 	| { type: "applyPreset"; preset: PresetTag; meta: ConversionMetadata[] }
@@ -50,6 +52,10 @@ function reducer(state: Config, action: Action): Config {
 	switch (action.type) {
 		case "discard":
 			return action.config === state ? state : action.config;
+		case "setEncoder":
+			return { ...state, canboatV4: action.value };
+		case "setDryRun":
+			return { ...state, dryRun: action.value };
 		case "setGlobalResend":
 			if (state.globalResendInterval === action.ms) return state;
 			return { ...state, globalResendInterval: action.ms };
@@ -134,7 +140,7 @@ function reducer(state: Config, action: Action): Config {
 				conversions[key] = entry;
 			};
 			for (const m of action.meta) {
-				if (m.presets.includes(action.preset)) {
+				if (!requiresIndividualOptIn(m.key) && m.presets.includes(action.preset)) {
 					const entry = ensure(m.key);
 					if (!entry.enabled) write(m.key, { ...entry, enabled: true });
 				}
@@ -211,6 +217,8 @@ export function mergeExternalConfig(base: Config, ours: Config, theirs: Config):
 				: ours.globalResendInterval,
 		conversions,
 	};
+	if (ours.canboatV4 !== base.canboatV4) merged.canboatV4 = ours.canboatV4 === true;
+	if (ours.dryRun !== base.dryRun) merged.dryRun = ours.dryRun === true;
 	const advisor = ours.advisor === base.advisor ? theirs.advisor : ours.advisor;
 	if (advisor !== undefined) merged.advisor = advisor;
 	else delete merged.advisor;

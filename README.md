@@ -52,12 +52,17 @@ NMEA 2000 output, so chartplotters, instrument displays, and autopilots on
 the bus see data that originates in Signal K (a weather plugin, a non-NMEA
 sensor, a computed value) as native bus traffic.
 
-Every conversion is verified round-trip through the canboatjs encoder. Fields,
-ranges, and enum values follow its bundled Canboat definitions, while transport
-priorities follow the current stable Canboat 7.1 database. It pairs well with sensor-side plugins such as
+All 64 PGNs have byte-level regression vectors. The server encodes JSON output
+except for PGN 129793, which requires a raw output provider. Review the
+provider limitations below before deployment. It pairs well with sensor-side plugins such as
 [`signalk-virtual-weather-sensors`](https://github.com/NearlCrews/signalk-virtual-weather-sensors).
 
 ## Features
+
+- **Dry run and diagnostics** preview the latest PGN and track sample age,
+  publishers, rejected writes and estimated traffic. Host acceptance does
+  not confirm delivery. Start with Dry run saved in Global settings before
+  enabling conversions. Review existing AIS and DSC choices individually.
 
 - **88 configurable data conversions emitting 63 data PGNs**, plus the plugin's
   configurable PGN 126464 transmit-list broadcast at startup and every five
@@ -65,7 +70,7 @@ priorities follow the current stable Canboat 7.1 database. It pairs well with se
 - **Chartplotter-oriented** PGN priorities, SID fields, temperature-source
   values, and wind and bearing reference enums, with model-specific behavior
   documented instead of assumed across a vendor's entire product line
-- **Reactive subscriptions** via RxJS 7.8 with debounced multi-key aggregation
+- **Reactive subscriptions** via RxJS 7.8 with time-windowed multi-key aggregation
   and per-key freshness timeouts
 - **Source filtering** per conversion: keep the fixed Signal K schema path and
   optionally choose a specific `$source` publisher, using consistent exact or
@@ -140,8 +145,8 @@ The panel has these areas:
    over total count and the NMEA 2000 output readiness, a stale-poll marker and
    a jump-to-error button beside it, the Configure and Status toggle, and the
    Setup wizard shortcut. It stays pinned as you scroll.
-2. **Quick presets** (collapsed by default): Basic navigation, Engine set, Full
-   AIS, Environmental, Raymarine. Click a chip to enable the tagged conversions
+2. **Quick presets** (collapsed by default): Basic navigation, Engine set,
+   Environmental, Raymarine. Click a chip to enable the tagged conversions
    in one action; presets are additive.
 3. **Config Advisor** (optional, collapsed by default): reviews the Signal K
    paths your boat publishes, recommends which conversions to enable or
@@ -154,9 +159,8 @@ The panel has these areas:
 5. **Category tabs** (Navigation, Engine, Electrical, Tanks, Environment, AIS,
    Comms, System). Each category splits its conversions into a Modern section,
    open by default, and a collapsed Legacy section holding the superseded ones,
-   listed as dense one-line rows. Each section has its own Enable all and
-   Disable all controls, so a bulk action never reaches the legacy conversions
-   unless you open that section. The toolbar's catalog search filters by title,
+   listed as dense one-line rows. Sections with AIS or DSC require individual
+   enabling. Other bulk controls apply only to the current section. The toolbar's catalog search filters by title,
    PGN number, and Signal K path across all categories; search results group by
    category and carry no bulk controls.
 6. **Theme selector**: at the foot of the panel, below the conversions. It is
@@ -217,6 +221,10 @@ calculation, freshness behavior, limitations, and current compatibility notes.
 
 ## Documentation
 
+- [Output configuration and freshness](https://github.com/NearlCrews/signalk-nmea2000-emitter-cannon/blob/main/docs/output-safety.md)
+- [Receiver models and manuals](https://github.com/NearlCrews/signalk-nmea2000-emitter-cannon/blob/main/docs/receivers.md)
+- [Wire tests and provider limitations](https://github.com/NearlCrews/signalk-nmea2000-emitter-cannon/blob/main/docs/wire-checks.md)
+- [AIS and DSC input requirements](https://github.com/NearlCrews/signalk-nmea2000-emitter-cannon/blob/main/docs/ais-wire.md)
 - PGN reference in `docs/pgn-reference.md`: all 64 plugin PGNs, conversion
   modules, bus-layer PGNs, and chartplotter guidance
 - Troubleshooting in `docs/troubleshooting.md`

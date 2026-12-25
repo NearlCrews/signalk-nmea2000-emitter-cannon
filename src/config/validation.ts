@@ -3,6 +3,7 @@ import {
 	DC_PATH_ROOT,
 	MAX_N2K_ENGINE_SPEED_RPM,
 	MAX_N2K_INSTANCE,
+	MAX_RESEND_SECONDS,
 	MAX_SWITCH_BANK_CHANNEL,
 	MAX_TANK_INSTANCE,
 	MIN_SWITCH_BANK_CHANNEL,
@@ -24,6 +25,7 @@ import {
 	TEMPERATURE_DEFINITIONS,
 	TEMPERATURE_SOURCE_VALUES,
 } from "./environmentSources.js";
+import { INVALID_PUBLISHER } from "./migrate.js";
 import type { Config, ConversionConfig } from "./schema.js";
 import { COMPETING_WIND_PRODUCERS } from "./windConflicts.js";
 
@@ -33,6 +35,8 @@ export interface ConfigIssue {
 	severity: ConfigIssueSeverity;
 	conversionKey: string;
 	field: string;
+	/** The factory safely excludes just this row while preserving other mappings. */
+	skipsRow?: boolean;
 	/** Mapping collection that owns rowIndex when a conversion renders multiple tables. */
 	collection?: string;
 	/** Fixed Signal K input path that owns a publisher-filter issue. */
@@ -361,6 +365,8 @@ function validateMapping(
 			const message = rule.pathIssue?.(id);
 			if (message !== undefined) {
 				addIssue(issues, config, conversionKey, rule.idField, message, rowIndex, rule.collection);
+				const issue = issues.at(-1);
+				if (issue && conversionKey === "TANKS") issue.skipsRow = true;
 			}
 		} else if (!validId(id, rule.allowNumericId ?? false)) {
 			addIssue(
@@ -670,7 +676,27 @@ function validatePublisherFilters(
 	config: ConversionConfig,
 ): void {
 	for (const [storedPath, source] of Object.entries(config.sources)) {
-		if (typeof source !== "string" || source.length === 0) continue;
+		const alias = config.sources[pathToPropName(storedPath)];
+		if (
+			!storedPath ||
+			storedPath !== storedPath.trim() ||
+			(alias !== undefined && alias !== source) ||
+			typeof source !== "string" ||
+			source === INVALID_PUBLISHER ||
+			source !== source.trim()
+		) {
+			issues.push({
+				severity: severityFor(config),
+				conversionKey,
+				field: "source",
+				inputPath: storedPath,
+				message: storedPath
+					? "Invalid publisher filter. Choose a publisher or explicitly clear the filter."
+					: "Invalid publisher mapping. Repair the saved sources object before enabling this conversion.",
+			});
+			continue;
+		}
+		if (source.length === 0) continue;
 		if (source !== storedPath && pathToPropName(source) !== storedPath) continue;
 		issues.push({
 			severity: severityFor(config),
@@ -1049,14 +1075,35 @@ function validateLinkedInstances(issues: ConfigIssue[], conversions: Config["con
  * disabled conversion is a warning so stale draft data cannot block unrelated
  * edits. This mirrors the runtime's accepted identifiers and wire ranges.
  */
-export function validateConfig(config: Pick<Config, "conversions">): ConfigIssue[] {
+export function validateConfig(
+	config: Pick<Config, "conversions"> & Partial<Pick<Config, "globalResendInterval">>,
+): ConfigIssue[] {
 	const issues: ConfigIssue[] = [];
+	if (
+		config.globalResendInterval !== undefined &&
+		!isIntegerInRange(config.globalResendInterval, 0, MAX_RESEND_SECONDS)
+	)
+		issues.push({
+			severity: "error",
+			field: "globalResendInterval",
+			conversionKey: "Global settings",
+			message: `Use a whole resend interval from 0 to ${MAX_RESEND_SECONDS} seconds.`,
+		});
 	validateCompetingWindProducers(issues, config.conversions);
 	for (const [conversionKey, rule] of Object.entries(MAPPING_RULES)) {
 		validateMapping(issues, conversionKey, config.conversions[conversionKey], rule);
 	}
 	validateVesselTrip(issues, config.conversions.VESSEL_TRIP);
 	for (const [conversionKey, conversion] of Object.entries(config.conversions)) {
+		if (!isIntegerInRange(conversion.resend, 0, MAX_RESEND_SECONDS)) {
+			addIssue(
+				issues,
+				conversion,
+				conversionKey,
+				"resend",
+				`Use a whole resend interval from 0 to ${MAX_RESEND_SECONDS} seconds.`,
+			);
+		}
 		validatePublisherFilters(issues, conversionKey, conversion);
 		validateEnvironmentalFields(issues, conversionKey, conversion);
 	}

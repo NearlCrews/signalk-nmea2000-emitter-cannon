@@ -85,7 +85,7 @@ describe("marine conversion wire contracts", () => {
 		expect(await invoke(dops, -0.01, 2)).toEqual([]);
 		expect(await invoke(dops, MAX_N2K_DOP + 0.01, MAX_N2K_DOP)).toEqual([]);
 		expect((await invoke(dops, 2, 1))[0]?.fields).toEqual({
-			sid: 0,
+			sid: undefined,
 			hdop: 2,
 		});
 		expect((await invoke(dops, 3, 5))[0]?.fields.vdop).toBe(4);
@@ -103,7 +103,7 @@ describe("marine conversion wire contracts", () => {
 		validSatellites[0] = { id: 1, used: true };
 		const result = await invoke(satellites, {
 			count: 19,
-			satellites: [{}, { id: -1 }, { id: 253 }, ...validSatellites],
+			satellites: [null, {}, { id: -1 }, { id: 253 }, ...validSatellites],
 		});
 		const fields = result[0]?.fields as Record<string, unknown>;
 		const list = fields.list as Array<Record<string, unknown>>;
@@ -119,6 +119,7 @@ describe("marine conversion wire contracts", () => {
 		if (!message) throw new Error("Missing satellite message");
 		const { payload, decoded } = roundTrip(message);
 		// PGN 129540 has a three-byte header and a twelve-byte repeating group.
+		expect(payload[0]).toBe(255);
 		expect(payload).toHaveLength(3 + 18 * 12);
 		expect(payload.length).toBeLessThanOrEqual(223);
 		expect(decoded.fields).toEqual(message.fields);

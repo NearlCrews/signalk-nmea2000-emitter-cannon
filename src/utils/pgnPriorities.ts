@@ -2,13 +2,13 @@ import type { N2KMessage } from "../types/index.js";
 
 /**
  * Standard priorities for every emitted PGN whose priority is defined by
- * Canboat 7.1.0. Proprietary PGNs and alert PGNs without a defined priority
+ * Canboat 10.1.0. Proprietary PGNs and alert PGNs without a defined priority
  * keep the priority supplied by their conversion.
  *
  * PGN 65288 has multiple manufacturer variants. This plugin emits the
  * SeaTalk Alarm variant, whose defined priority is 7.
  *
- * Source: https://github.com/canboat/canboat/blob/v7.1.0/docs/canboat.json
+ * Source: https://github.com/canboat/canboat/blob/v10.1.0/docs/canboat.json
  */
 type PgnPriorityTable = Readonly<Partial<Record<number, number>>>;
 

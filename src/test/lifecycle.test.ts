@@ -236,7 +236,7 @@ function createMockSignalKApp(): MockSignalKApp {
 }
 
 /**
- * Drive the debounceTime(10) inside PluginManager.mapRxJS by advancing 11ms.
+ * Drive the auditTime(10) inside PluginManager.mapRxJS by advancing 11ms.
  * We use real microtasks so the RxJS scheduler resolves any awaited promises.
  */
 async function flush(): Promise<void> {
@@ -279,6 +279,152 @@ describe("PluginManager lifecycle", () => {
 			// stop() is the system-under-test elsewhere; swallow if already torn down.
 		}
 		vi.useRealTimers();
+	});
+
+	it("keeps a keel offset negative across DPT conventions and omits mismatched references", async () => {
+		manager.start({ DEPTH: { enabled: true }, globalResendInterval: 0 });
+		const push = (key: string, value: number, $source: string) =>
+			mock.pushStream(`environment.depth.${key}`, {
+				value,
+				$source,
+				timestamp: new Date().toISOString(),
+			});
+		for (const offset of [-1.25, 1.25]) {
+			push("belowTransducer", 3, "sonar");
+			push("transducerToKeel", offset, "sonar");
+			push("surfaceToTransducer", 1, "another");
+			await flush();
+			expect(mock.emittedMessages.at(-1)?.fields.offset).toBe(-1.25);
+		}
+		push("belowTransducer", 3, "sonar");
+		await flush();
+		expect(mock.emittedMessages.at(-1)?.fields.offset).toBeUndefined();
+		push("belowTransducer", 3, "other");
+		push("surfaceToTransducer", 1, "other");
+		await flush();
+		expect(mock.emittedMessages.at(-1)?.fields.offset).toBe(1);
+		expect(
+			manager.getStatusSnapshot().perConversion.find((c) => c.key === "DEPTH")?.conflictingPaths,
+		).toContain("environment.depth.belowTransducer");
+	});
+
+	it("expires heading and depth, ignores stale and malformed timestamps and metadata, and drains continuous input", async () => {
+		manager.start({
+			globalResendInterval: 1,
+			DEPTH: { enabled: true },
+			HEADING: { enabled: true },
+		});
+		const path = "environment.depth.belowTransducer";
+		for (const timestamp of [
+			"invalid",
+			new Date(Date.now() - 11000).toISOString(),
+			new Date(Date.now() + 20000).toISOString(),
+		])
+			mock.pushStream(path, { value: 8, timestamp });
+		mock.pushStream(path, { value: 7, isMeta: true });
+		await flush();
+		expect(mock.emittedMessages).toHaveLength(0);
+		for (let i = 0; i < 100; i++) {
+			mock.pushStream(path, { value: i, $source: "sonar" });
+			await vi.advanceTimersByTimeAsync(1);
+		}
+		expect(mock.emittedMessages.length).toBeGreaterThanOrEqual(9);
+		mock.pushStream("navigation.headingMagnetic", { value: 2 });
+		await vi.advanceTimersByTimeAsync(11000);
+		expect(mock.emittedMessages.some((m) => m.pgn === 127250)).toBe(true);
+		const count = mock.emittedMessages.length;
+		await vi.advanceTimersByTimeAsync(5000);
+		expect(mock.emittedMessages).toHaveLength(count);
+		expect(
+			manager
+				.getStatusSnapshot()
+				.perConversion.filter((c) => c.enabled)
+				.every((c) => c.activityStale),
+		).toBe(true);
+	});
+
+	it.each([2147484, Infinity, NaN, 0.0001, -1])(
+		"does not arm an unsafe resend interval %s",
+		async (resend) => {
+			manager.start({
+				globalResendInterval: resend,
+				DEPTH: { enabled: true },
+				HEADING: { enabled: true, resend },
+			});
+			mock.pushStream("environment.depth.belowTransducer", { value: 3 });
+			mock.pushStream("navigation.headingMagnetic", { value: 1 });
+			await flush();
+			expect(vi.getTimerCount()).toBe(0);
+			expect(mock.emittedMessages).toHaveLength(1);
+			expect(mock.loggedErrors.length).toBeGreaterThan(0);
+		},
+	);
+
+	it("rejects duplicate engine instances and unknown display groups before subscribing", () => {
+		manager.start({
+			ENGINE_PARAMETERS: {
+				enabled: true,
+				engines: [
+					{ signalkId: "main", instanceId: 1 },
+					{ signalkId: "wing", instanceId: 1 },
+				],
+			},
+			RAYMARINE_BRIGHTNESS: {
+				enabled: true,
+				groups: [{ signalkId: "wheel", groupLabel: "Bogus" }],
+			},
+		});
+		expect(mock.streamListenerCount()).toBe(0);
+		expect(manager.getStatusSnapshot().enabledCount).toBe(0);
+		expect(mock.loggedErrors.join(" ")).toMatch(/brightness group/);
+	});
+
+	it("separates output attempts, listener rejection, exceptions and accepted messages", async () => {
+		const report = vi.spyOn(mock.app, "reportOutputMessages");
+		const emit = vi.spyOn(mock.app, "emit");
+		manager.start({ globalResendInterval: 0, DEPTH: { enabled: true } });
+		emit.mockReturnValueOnce(false).mockImplementationOnce(() => {
+			throw new Error("offline");
+		});
+		for (let i = 0; i < 3; i++) {
+			mock.pushStream("environment.depth.belowTransducer", { value: 3 });
+			await flush();
+		}
+		const status = manager.getStatusSnapshot();
+		expect(status.output).toMatchObject({
+			attempted: 3,
+			rejected: 1,
+			failed: 1,
+			accepted: 1,
+			messagesPerSecond: 1,
+			estimatedBusPercent: 0.06,
+		});
+		expect(status.perConversion.find((c) => c.key === "DEPTH")?.emitCount).toBe(1);
+		expect(report.mock.calls).toEqual([[1]]);
+	});
+
+	it("runs preview with no provider and retains no field values", async () => {
+		manager = new PluginManager(mock.app, mockPlugin, () => false);
+		manager.start({ dryRun: true, DEPTH: { enabled: true }, PGN_LIST: { enabled: true } });
+		mock.pushStream("environment.depth.belowTransducer", { value: 12345 });
+		await flush();
+		const status = manager.getStatusSnapshot();
+		expect(status.output).toMatchObject({
+			dryRun: true,
+			attempted: 2,
+			previewed: 2,
+			accepted: 0,
+			preview: { pgn: 128267, fields: ["sid", "depth"] },
+		});
+		expect(JSON.stringify(status.output?.preview)).not.toContain("12345");
+		expect(mock.emittedMessages).toEqual([]);
+	});
+
+	it("uses SI scaling only with explicit canboatjs 4 mode", async () => {
+		manager.start({ canboatV4: true, SMALL_CRAFT_STATUS: { enabled: true } });
+		mock.pushStream("steering.trimTab.port", { value: 0.5 });
+		await flush();
+		expect(mock.emittedMessages[0]?.fields.portTrimTab).toBe(0.5);
 	});
 
 	it("start() uses the factory readiness flag without registering an event listener", () => {
@@ -348,8 +494,8 @@ describe("PluginManager lifecycle", () => {
 
 		manager.start(options);
 
-		// WIND subscribes to angleApparent + speedApparent; DEPTH to belowTransducer.
-		expect(mock.streamListenerCount()).toBe(3);
+		// WIND subscribes to angleApparent + speedApparent; DEPTH to depth and its two reference offsets.
+		expect(mock.streamListenerCount()).toBe(5);
 		// Plugin status updated with enabled count.
 		expect(mock.statusUpdates).toContain("Running with 2 conversions enabled");
 		expect(mock.errorUpdates).toEqual([]);
@@ -1178,7 +1324,7 @@ describe("PluginManager lifecycle", () => {
 
 	it("does not arm resend timers before any stream data has arrived", async () => {
 		// `BehaviorSubject<unknown[]>([])` emits its empty-array seed through
-		// debounceTime(10), causing processOutput to run and arm a resend timer
+		// auditTime(10), causing processOutput to run and arm a resend timer
 		// before any real Signal K value has arrived. Using Subject instead of
 		// BehaviorSubject keeps the pipeline idle until a value is pushed.
 		manager.start({
@@ -1335,33 +1481,17 @@ describe("PluginManager lifecycle", () => {
 	});
 
 	it("stop() still completes cleanly when a conversion callback threw", async () => {
-		// SystemTime is the only timer-source conversion; we'll use a stream
-		// conversion (DEPTH) and inject a throw via the `value` shape so the
-		// callback path raises inside the RxJS pipeline.
-		manager.start({
-			globalResendInterval: 1,
-			DEPTH: { enabled: true, resend: 0 },
-		} as unknown as PluginOptions);
-
-		// `getSelfPath` is set to return undefined, so depth callback runs fine
-		// for valid numbers. Force a throw by pushing a value that the callback
-		// will read but the inner try/catch will log, NOT rethrow, so we also
-		// simulate an upstream error by pushing a Symbol value, which will be
-		// coerced and the validation rejection will yield [].
-		mock.pushStream("environment.depth.belowTransducer", { value: Number.NaN });
-		await flush();
-
-		// Replace getSelfPath with a thrower to force the callback's inner
-		// try/catch into the catch branch on the next tick.
-		(mock.app as unknown as { getSelfPath: (p: string) => unknown }).getSelfPath = () => {
-			throw new Error("boom from getSelfPath");
+		const module = (
+			manager as unknown as { conversions: Array<{ optionKey: string; callback?: () => never }> }
+		).conversions.find((c) => c.optionKey === "DEPTH");
+		if (!module) throw new Error("Missing depth conversion");
+		module.callback = () => {
+			throw new Error("boom from depth callback");
 		};
-
-		mock.pushStream("environment.depth.belowTransducer", { value: 6.0 });
+		manager.start({ globalResendInterval: 1, DEPTH: { enabled: true, resend: 0 } });
+		mock.pushStream("environment.depth.belowTransducer", { value: 6 });
 		await flush();
-
-		// Conversion's try/catch inside depth.ts logs via app.error and returns [].
-		expect(mock.loggedErrors.some((m) => m.includes("boom from getSelfPath"))).toBe(true);
+		expect(mock.loggedErrors.some((m) => m.includes("boom from depth callback"))).toBe(true);
 
 		// stop() must still tear everything down without throwing.
 		expect(() => manager.stop()).not.toThrow();
@@ -1656,6 +1786,46 @@ describe("createPlugin advisor periodic review", () => {
 			advisor,
 		}) as unknown as PluginOptions;
 
+	it.each([true, false])(
+		"cancels in-flight scheduled queries and honors the saved enabled flag (%s)",
+		async (enabled) => {
+			const mock = createMockSignalKApp();
+			const configuration = advisorOnlyOptions({
+				enabled: true,
+				autoApply: true,
+				schedule: { periodic: true, intervalDays: 1 },
+				questdb: { enabled: true, url: "http://127.0.0.1:9000", lookbackDays: 1 },
+			});
+			const signals: AbortSignal[] = [];
+			const save = vi.fn();
+			Object.assign(mock.app, {
+				readPluginOptions: () => ({ enabled, configuration }),
+				savePluginOptions: save,
+			});
+			const plugin = createPlugin(mock.app);
+			vi.stubGlobal(
+				"fetch",
+				(_url: string, { signal }: { signal: AbortSignal }) =>
+					new Promise((_resolve, reject) => {
+						signals.push(signal);
+						signal.addEventListener("abort", () => reject(new Error("stopped")), { once: true });
+					}),
+			);
+			try {
+				plugin.start(configuration, () => {});
+				await vi.advanceTimersByTimeAsync(86400000);
+				expect(signals).toHaveLength(enabled ? 3 : 0);
+				plugin.stop();
+				await vi.advanceTimersByTimeAsync(0);
+				expect(signals.every((signal) => signal.aborted)).toBe(true);
+				expect(save).not.toHaveBeenCalled();
+				expect(vi.getTimerCount()).toBe(0);
+			} finally {
+				plugin.stop();
+				vi.unstubAllGlobals();
+			}
+		},
+	);
 	it("arms no periodic timer while the Config Advisor master toggle is off", () => {
 		const mock = createMockSignalKApp();
 		const plugin = createPlugin(mock.app);

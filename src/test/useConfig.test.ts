@@ -3,6 +3,7 @@ import type { ConversionMetadata } from "../api/types.js";
 import { DEFAULT_ADVISOR_CONFIG } from "../config/enums.js";
 import { RAYMARINE_EXTRAS_PATCH } from "../config/raymarinePreset.js";
 import type { Config, ConversionConfig } from "../config/schema.js";
+import { validateConfig } from "../config/validation.js";
 import { shouldShowFirstRunCallout } from "../panel/firstRunState.js";
 import {
 	__advisorReducerForTest,
@@ -11,6 +12,13 @@ import {
 	mergeExternalConfig,
 } from "../panel/hooks/useConfig.js";
 
+it("refuses an unsafe saved global resend interval before saving", () => {
+	for (const globalResendInterval of [-1, NaN, 0.001, 2147484])
+		expect(validateConfig({ globalResendInterval, conversions: {} })).toMatchObject([
+			{ severity: "error", field: "globalResendInterval" },
+		]);
+	expect(validateConfig({ globalResendInterval: 2147483, conversions: {} })).toEqual([]);
+});
 describe("setAdvisor reducer action", () => {
 	it("replaces the advisor block", () => {
 		const start = { globalResendInterval: 0, conversions: {} };
@@ -35,6 +43,16 @@ function meta(key: string, presets: ConversionMetadata["presets"]) {
 	return { presets, key } as unknown as ConversionMetadata;
 }
 
+it("rejects stale preset metadata that would stage AIS or DSC", () => {
+	const start = { globalResendInterval: 0, conversions: {} };
+	expect(
+		__applyPresetForTest(
+			start,
+			"basic-nav",
+			["AIS", "DSC_CALLS", "AIS_SAR_AIRCRAFT"].map((k) => meta(k, ["basic-nav"])),
+		),
+	).toBe(start);
+});
 describe("first-run callout", () => {
 	const catalog = [{ key: "WIND" }, { key: "DEPTH" }];
 

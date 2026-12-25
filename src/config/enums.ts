@@ -42,7 +42,7 @@ export function groupByCategory<T extends { category: ConversionCategory }>(
 }
 
 // canboat SEATALK_NETWORK_GROUP labels for the PGN 126720 `group` LOOKUP, in
-// canboat enum order. Shared by the runtime label-validation fallback in
+// canboat enum order. Shared by the runtime label validation in
 // conversions/raymarineBrightness.ts and the panel's group picker, so the two
 // cannot drift.
 export const SEATALK_NETWORK_GROUPS: readonly string[] = [
@@ -82,18 +82,21 @@ export function tankFluidType(signalkType: string): string | undefined {
 }
 
 // The display vendors whose published NMEA 2000 receive lists were checked,
-// in the order the panel shows their badges. src/api/vendorSupport.ts holds
+// in the order the panel shows their badges. src/api/receiverProfiles.ts holds
 // the evidence for each.
-export const VENDOR_IDS = ["garmin", "raymarine", "bandg", "furuno"] as const;
+export const VENDOR_IDS = [
+	"garmin",
+	"raymarine",
+	"bandg",
+	"furuno",
+	"simrad",
+	"lowrance",
+	"humminbird",
+	"maretron",
+] as const;
 export type VendorId = (typeof VENDOR_IDS)[number];
 
-export const PresetTags = [
-	"basic-nav",
-	"engine-set",
-	"full-ais",
-	"environmental",
-	"raymarine",
-] as const;
+export const PresetTags = ["basic-nav", "engine-set", "environmental", "raymarine"] as const;
 export type PresetTag = (typeof PresetTags)[number];
 
 // Plain-object mirror of the AdvisorConfig schema defaults. The panel bundle
@@ -112,3 +115,8 @@ export const DEFAULT_ADVISOR_CONFIG = {
 // here (not schema.ts) so the panel import stays typebox-free.
 export const GLOBAL_RESEND_HELP =
 	"Seconds between automatic re-emits of each conversion's most recent value. Set 0 to disable global resend; a conversion can still opt in with its own resend interval.";
+
+/** Automated configuration must never activate a radio or AIS report. */
+export function requiresIndividualOptIn(key: string): boolean {
+	return key === "AIS" || key.startsWith("AIS_") || key === "DSC_CALLS";
+}

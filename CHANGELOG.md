@@ -5,6 +5,10 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+<a id="v1130"></a>
+
+## [1.13.0] - 2026-12-25
+
 ### Added
 
 - Dry run, per-source timestamps, publisher conflicts, output counters and
@@ -14,8 +18,8 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Engine alarm mapping for 24 status bits, GNS fix handling and an opt-in
   SI adapter for testing canboatjs 4 providers.
 - Independent payload fixtures and simulated transport checks for all 64
-  PGNs, with installed and upstream definition checks.
-
+  PGNs, with installed and upstream definition checks. Deterministic replay
+  tests cover GNSS timing, source changes, disconnects and restarts.
 - COG and SOG (PGN 129026) can hold the last valid course when the receiver
   leaves it empty below 2 knots. A Garmin GMI 20 was reported to treat a missing
   course as a lost GPS and to flash the position on a moored boat. Off by
@@ -23,7 +27,6 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Raymarine SeaTalk Alarms (PGN 65288) has an Exclude Paths field, so GNSS
   spoofing or jamming warnings need not show as "GPS Failure" on the display. By
   default every GNSS notification still does. (#63)
-
 - The plugin describes its panel routes to the server, so they appear in the
   Signal K API documentation.
 
@@ -31,9 +34,9 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - AIS and DSC require individual selection. Existing enabled conversions
   remain enabled. Direct distress events require a single publisher update.
-- PGN 129793 uses raw output to preserve all 27 bytes. Check the provider.
+- PGN 129793 uses raw output to preserve all 27 bytes. Verify that the
+  provider accepts raw messages before enabling base station reports.
 - Updated npm to 12.2.3, webpack to 5.114.3 and webpack-cli to 7.3.4.
-
 - The configuration panel uses signalk-nearlcrews-ui 0.15.0.
 - Notifications (PGNs 126983 and 126985) no longer write the alert ID they
   assign, or the alert type, category, and system, back into the Signal K
@@ -51,7 +54,6 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Preserve GNSS quality on mixed rapid and detailed position streams.
   Early PGN 129029 updates can wait for their next output slot without
   changing their fix time or SID. Discard delayed duplicates on failover.
-
 - GPS no longer replays stale positions. Correlate GNSS quality and SIDs by
   receiver and epoch, retain exact 1 Hz fixes and handle altitude and null
   satellites. Adapted the sequence work in [#58](https://github.com/NearlCrews/signalk-nmea2000-emitter-cannon/pull/58)
@@ -64,7 +66,6 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   and unsafe timer intervals. Cancel stale scheduled configuration writes.
 - Exclude failed and rejected output from successful host statistics. Check
   manufacturer variants and repeating rows independently.
-
 - An alarm converted to NMEA 2000 no longer stays active in Signal K after its
   source clears it. The plugin had published its own copy of the notification to
   carry the assigned alert ID, and nothing ever cleared that copy.

@@ -16,8 +16,9 @@ Node release. Repository-owned CI invokes npm 12.2.3 directly without replacing
 the runner's bundled npm installation. It runs the Node-independent gates once
 on the current Node 24 release, builds and unit tests on the Node 22.22.2
 toolchain floor, and mounts the packed panel in the Admin of Signal K 2.24.0
-and the latest release. Signal K Plugin CI separately verifies its supported
-installation matrix.
+and the latest release. On pushes to main, Signal K Plugin CI tests Node
+22, 24 and 26 on Linux, Linux ARM64, macOS and Windows. Pull requests run
+that platform matrix on Node 22.
 
 ## Setup
 

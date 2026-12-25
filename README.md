@@ -9,94 +9,57 @@
 [![Buy Me a Coffee](https://img.shields.io/badge/Buy%20Me%20a%20Coffee-FFDD00?logo=buymeacoffee&logoColor=black)](https://www.buymeacoffee.com/nearlcrews)
 
 A [Signal K](https://signalk.org) plugin that converts Signal K deltas into
-NMEA 2000 messages: 88 configurable data conversions covering 63 data PGNs,
-plus the configurable PGN 126464 list broadcast, validated against Canboat definitions and
-reviewed against model-specific chartplotter receive lists.
+NMEA 2000 messages: 88 configurable data conversions covering 63 data PGNs, plus
+a configurable PGN 126464 transmit-list broadcast, validated against Canboat
+definitions and checked against published chartplotter receive lists.
 
 > Built on the foundation of [`signalk-to-nmea2000`](https://github.com/SignalK/signalk-to-nmea2000)
 > by Scott Bender and the Signal K community.
+>
+> Data this plugin places on the NMEA 2000 bus is advisory. Always maintain
+> independent means of navigation and verify readings against your primary
+> instruments.
 
-## What's new in 1.12.0
+## What's new in 1.13.0
 
-- **Each conversion shows what the major vendors' receive lists say.** Its
-  editor carries one badge each for Garmin, Raymarine, B&G, and Furuno,
-  reading listed, limited, or not listed from their published NMEA 2000
-  lists, with notes for what a list cannot show. The PGN reference names
-  every source document and revision.
-- **Garmin chartplotters get water temperature from the Environmental
-  preset.** Garmin's NMEA 2000 technical reference reads water temperature
-  from PGN 130310, 130311, or 130312 and not from 130316, so the preset now
-  also sends sea temperature on PGN 130312.
-- **AIS base stations are relayed, and no longer as aids to navigation.**
-  Base stations go out on PGN 129793 whichever way Signal K received them.
-  One from an NMEA 0183 AIS receiver used to reach displays as an AtoN report.
-- **Switch bank, DC source, and well temperature output.** Switch Bank Status
-  (PGN 127501) reports switch states from `electrical.switches`, DC Voltage
-  and Current (PGN 127751) reports alternators and other DC sources that are
-  not batteries, and live well and bait well temperatures join the
-  temperature conversions.
-- **Propane tanks no longer count as fuel.** A Signal K gas tank went out as
-  Fuel on PGN 127505, which added it to a display's fuel total and range. The
-  tank editor now rejects a gas row and says why, and bait well tanks pass.
+- **Preview output before connecting a gateway.** Dry run shows the latest
+  message metadata in Status, along with sample age, competing publishers,
+  output counters and estimated traffic.
+- **Keep GPS fixes together.** Detailed position reports retain the original
+  fix time and sequence identifier through timing jitter. Quality fields
+  come from the same receiver and fix. Stale positions expire.
+- **Choose AIS and DSC individually.** Presets, the wizard and Config Advisor
+  cannot enable these conversions. Review saved choices when upgrading.
+- **Check a specific receiver.** Compare published receive and transmit
+  lists by model. A listed PGN does not guarantee every field will display.
+- **Report engine alarms.** PGN 127489 now maps 24 engine status bits.
 
-See the [v1.12.0 changelog entry](https://github.com/NearlCrews/signalk-nmea2000-emitter-cannon/blob/main/CHANGELOG.md#v1120)
+See the [v1.13.0 changelog entry](https://github.com/NearlCrews/signalk-nmea2000-emitter-cannon/blob/main/CHANGELOG.md#v1130)
 and [full release history](https://github.com/NearlCrews/signalk-nmea2000-emitter-cannon/blob/main/CHANGELOG.md).
-
-## What it does
-
-Signal K is an open marine data standard that streams a boat's navigation,
-environment, and electrical data over a single API. NMEA 2000 Emitter Cannon
-closes the loop in the other direction: it subscribes to the Signal K paths
-your boat publishes and re-emits them as NMEA 2000 PGNs through the server's
-NMEA 2000 output, so chartplotters, instrument displays, and autopilots on
-the bus see data that originates in Signal K (a weather plugin, a non-NMEA
-sensor, a computed value) as native bus traffic.
-
-All 64 PGNs have byte-level regression vectors. The server encodes JSON output
-except for PGN 129793, which requires a raw output provider. Review the
-provider limitations below before deployment. It pairs well with sensor-side plugins such as
-[`signalk-virtual-weather-sensors`](https://github.com/NearlCrews/signalk-virtual-weather-sensors).
 
 ## Features
 
 - **Dry run and diagnostics** preview the latest PGN and track sample age,
   publishers, rejected writes and estimated traffic. Host acceptance does
-  not confirm delivery. Start with Dry run saved in Global settings before
-  enabling conversions. Review existing AIS and DSC choices individually.
+  not confirm delivery.
 
-- **88 configurable data conversions emitting 63 data PGNs**, plus the plugin's
-  configurable PGN 126464 transmit-list broadcast at startup and every five
-  minutes. The list advertises only PGNs owned by this plugin.
-- **Chartplotter-oriented** PGN priorities, SID fields, temperature-source
-  values, and wind and bearing reference enums, with model-specific behavior
-  documented instead of assumed across a vendor's entire product line
-- **Reactive subscriptions** via RxJS 7.8 with time-windowed multi-key aggregation
-  and per-key freshness timeouts
-- **Source filtering** per conversion: keep the fixed Signal K schema path and
-  optionally choose a specific `$source` publisher, using consistent exact or
-  dot-prefix matching for stream, subscription, and whole-delta conversions
-- **Resend timers** for conversions whose values remain current, plus a global
-  default. Freshness checks are reapplied on every tick. Event-driven targets,
-  course data, timers, and fixed timestamps are never replayed as fresh data
-- **Config Advisor** (optional): reviews the Signal K paths your boat
-  publishes, recommends which conversions to enable or disable, and flags
-  enabled conversions whose pinned `$source` has gone stale (a renamed weather
-  provider or a re-enumerated sensor), with optional QuestDB history
-- **A React configuration panel** with dense one-line conversion rows, a
-  single-open inline editor, a compact sticky toolbar carrying catalog search
-  and live status, category tabs split into Modern and Legacy sections with
-  their own Enable all and Disable all controls, preset chips, a first-run
-  setup wizard, and shared `signalk-nearlcrews-ui` controls with five themes,
-  two of them automatic.
-- **NMEA 2000 echo guards** that use authoritative source metadata to reject
-  known bus-origin input instead of re-emitting it onto the same bus. Unknown
-  origins remain compatible, a numeric publisher suffix alone is not treated
-  as proof of NMEA 2000 origin, and conversions can narrowly declare a
-  different-PGN supporting input that is safe to consume from the bus
-- **Strict TypeScript**, an ESM plugin bundle, and RxJS as the only runtime
-  dependency
-- **Embedded canboatjs round-trip tests** on every conversion module, plus
-  advisor, lifecycle, panel, and protocol-boundary unit tests
+- **88 conversions across 63 data PGNs:** bridges Signal K paths (weather
+  plugins, non-NMEA sensors, and computed values) onto the NMEA 2000 bus, plus
+  a periodic PGN 126464 transmit-list broadcast of plugin-owned PGNs.
+- **Canboat-validated output:** every conversion is round-trip tested through
+  canboatjs with CANboat 10.1.0 transport priorities and wire-range bounds.
+- **Reactive subscriptions and freshness:** RxJS 7.8 pipelines with time-windowed
+  aggregation, per-key freshness timeouts, and configurable resend timers.
+- **Per-path `$source` filtering:** pin conversions to an exact or dot-prefix
+  Signal K publisher while keeping schema input paths fixed.
+- **NMEA 2000 echo guards:** blocks known bus-origin inputs from looping back
+  onto the NMEA 2000 bus while allowing safe supporting inputs on different
+  PGNs.
+- **Optional Config Advisor:** inspects live Signal K paths (with optional
+  QuestDB history) to recommend conversions and flag stale `$source` pins.
+- **React configuration panel:** dense conversion rows, inline editors, quick
+  presets, a first-run setup wizard, vendor badges, and five
+  `signalk-nearlcrews-ui` themes including Night mode.
 
 ## Screenshots
 
@@ -106,204 +69,85 @@ provider limitations below before deployment. It pairs well with sensor-side plu
 
 ## Requirements
 
-- [Signal K server](https://github.com/SignalK/signalk-server) 2.x. The React
-  config panel loads on every signalk-server 2.x admin UI.
-- A browser with native CSS `@scope` support: Chromium or Edge 118, Firefox
-  146, or Safari 17.4 and newer.
+- [Signal K server](https://github.com/SignalK/signalk-server) 2.x. The panel
+  is tested in the Admin UI on 2.24.0 and the latest stable release.
+- A browser with native CSS `@scope` support (Chromium or Edge 118, Firefox
+  146, or Safari 17.4 and newer).
 - Node.js 22.0.0 or newer.
-- A supported NMEA 2000 gateway (for example an Actisense NGT-1 or a Yacht
-  Devices YDNR-02) connected so emitted messages reach the bus.
+- An output provider and compatible gateway for transmission. Neither is
+  required for Dry run.
 
 ## Installation
 
-Install from the Signal K admin UI under **AppStore, then Available**, or
-from npm:
+Install from the Signal K admin UI under **AppStore, then Available**, or via
+npm:
 
 ```bash
 cd ~/.signalk
 npm install signalk-nmea2000-emitter-cannon
 ```
 
-From source:
+To build and link from source, see the
+[development guide](https://github.com/NearlCrews/signalk-nmea2000-emitter-cannon/blob/main/docs/development.md).
 
-```bash
-git clone https://github.com/NearlCrews/signalk-nmea2000-emitter-cannon.git
-cd signalk-nmea2000-emitter-cannon
-npm install
-npm run build
-ln -s "$(pwd)" ~/.signalk/node_modules/signalk-nmea2000-emitter-cannon
-```
+## Quick start
 
-## Configuration
+1. Start on a separate Signal K instance without a CAN interface. Open
+   **Server, then Plugin Config** and enable **NMEA 2000 Emitter Cannon**.
+2. In **Global settings**, select **Dry run** and save. Confirm **Dry run**
+   appears in the toolbar before selecting conversions.
+3. Choose a conversion or use the **Setup wizard**. Expand each row to check
+   the receiver model, Signal K path, publisher and any device mappings.
+4. Save and check **Status** for fresh samples and the expected PGNs. Verify
+   the provider separately on an isolated test network.
 
-In the Signal K admin UI, open **Server, then Plugin Config**, find
-"NMEA 2000 Emitter Cannon", and enable the plugin. The plugin ships a React
-config panel that the Signal K admin loads via webpack 5 Module Federation.
-The panel has these areas:
+**Upgrading from 1.12?** Back up the configuration and review existing AIS
+and DSC selections before restarting. Saved selections remain enabled.
+PGN 129793 now requires a provider that accepts raw output.
 
-1. **Sticky toolbar**: catalog search, a live status chip carrying the enabled
-   over total count and the NMEA 2000 output readiness, a stale-poll marker and
-   a jump-to-error button beside it, the Configure and Status toggle, and the
-   Setup wizard shortcut. It stays pinned as you scroll.
-2. **Quick presets** (collapsed by default): Basic navigation, Engine set,
-   Environmental, Raymarine. Click a chip to enable the tagged conversions
-   in one action; presets are additive.
-3. **Config Advisor** (optional, collapsed by default): reviews the Signal K
-   paths your boat publishes, recommends which conversions to enable or
-   disable, and flags enabled conversions whose pinned `$source` has gone
-   stale. Its settings sub-panel covers QuestDB history and a periodic review
-   schedule, each control with inline help.
-4. **Global settings** (collapsed by default): the resend interval in seconds,
-   the default cadence for every conversion whose own resend is 0. Default `5`;
-   set to `0` to disable global resend.
-5. **Category tabs** (Navigation, Engine, Electrical, Tanks, Environment, AIS,
-   Comms, System). Each category splits its conversions into a Modern section,
-   open by default, and a collapsed Legacy section holding the superseded ones,
-   listed as dense one-line rows. Sections with AIS or DSC require individual
-   enabling. Other bulk controls apply only to the current section. The toolbar's catalog search filters by title,
-   PGN number, and Signal K path across all categories; search results group by
-   category and carry no bulk controls.
-6. **Theme selector**: at the foot of the panel, below the conversions. It is
-   chrome over the panel rather than one of its settings, so it sits after
-   them, and the preference it writes is shared with the other Signal K
-   plugin panels built on the same controls. The choices are Match Admin,
-   Match device, Light, Dark, and a red-preserving Night mode. Match Admin
-   follows an explicit host theme and otherwise uses Light, while Match device
-   follows the operating-system color scheme.
-
-Each conversion row shows an enable checkbox, the title and PGN run, an error
-glyph, and a specific live state such as waiting for Signal K input, publisher
-filter mismatch, input with no encodable output, or active emission. Clicking
-a row opens its editor inline below it (opening another row closes the previous
-one). Fixed-path conversions show the read-only **Signal K input path**, an
-optional **Signal K publisher (`$source`)** filter, and separate **NMEA 2000
-output** controls. Mapping tables group their Signal K input and NMEA 2000
-output columns, suggest asset ids found in the server path inventory, check
-for the measurements each conversion needs, and block Save when an enabled
-mapping is invalid. The inventory refreshes automatically and also provides
-visible Refresh and Retry controls. Optional per-path publisher pins follow the
-mapping in a collapsed **Advanced publisher filters** section. Mapping editors
-cover the conversions that need explicit Signal K paths, identifiers, NMEA 2000
-instances, or field options: `AC_STATUS`, `BATTERY`, `CHARGER_STATUS`,
-`ENGINE_PARAMETERS`, `ENGINE_STATIC`, `ENGINE_TRIP`, `ENVIRONMENT_PARAMETERS`,
-`EXHAUST_TEMPERATURE`, `INVERTER_STATUS`, `NOTIFICATIONS`,
-`RAYMARINE_BRIGHTNESS`, `SOLAR`, `TANKS`, `VESSEL_TRIP`, and every
-`TEMPERATURE_*`, `TEMPERATURE2_*`, and `HUMIDITY_*` conversion.
-
-Signal K paths are schema-defined data identities, not user-facing labels. For
-example, `environment.outside.temperature` is outside air temperature, while
-`environment.water.temperature` is water temperature. The publisher field is
-only a filter on the update's `$source`; it cannot redirect one path to the
-other. The panel blocks a publisher filter that repeats its own input path. Use
-`TEMPERATURE2_SEA` for modern PGN 130316 water temperature, or the manual
-`TEMPERATURE_SEA` compatibility conversion for PGN 130312.
-
-The config panel loads on any signalk-server 2.x admin UI. v1.4.x config
-payloads migrate transparently the first time the panel loads them.
-
-### Vessel Trip estimates
-
-`VESSEL_TRIP` is disabled by default. In its mapping editor, add every fuel
-tank that supplies the selected engines, using its canonical
-`tanks.fuel.<id>` Signal K path, then add every consuming engine by the
-identifier used under `propulsion.<id>`. The plugin emits remaining fuel only
-after every configured tank has a current value. It adds time to empty only
-when every configured engine has a current fuel rate, and adds distance to
-empty when current speed over ground is also available.
-
-For a Raymarine Fuel Manager display, also configure the chartplotter's fuel
-settings and provide PGN 127489 or 127497 for fuel consumption, plus PGN
-129026 with GNSS for distance to empty. Enable `ENGINE_PARAMETERS` or
-`ENGINE_TRIP`, plus `COG_SOG`, when this plugin must provide those supporting
-messages. Other chartplotters have model- and firmware-specific requirements.
-See the PGN reference in `docs/pgn-reference.md` for the
-calculation, freshness behavior, limitations, and current compatibility notes.
+See the [configuration guide](https://github.com/NearlCrews/signalk-nmea2000-emitter-cannon/blob/main/docs/configuration.md)
+for all six panel sections, `$source` filtering, mapping editors, and
+`VESSEL_TRIP` prerequisites.
 
 ## Documentation
 
 - [Output configuration and freshness](https://github.com/NearlCrews/signalk-nmea2000-emitter-cannon/blob/main/docs/output-safety.md)
 - [Receiver models and manuals](https://github.com/NearlCrews/signalk-nmea2000-emitter-cannon/blob/main/docs/receivers.md)
+- [Encoder units and server versions](https://github.com/NearlCrews/signalk-nmea2000-emitter-cannon/blob/main/docs/encoder-units.md)
+- [Engine alarms](https://github.com/NearlCrews/signalk-nmea2000-emitter-cannon/blob/main/docs/engine.md)
 - [Wire tests and provider limitations](https://github.com/NearlCrews/signalk-nmea2000-emitter-cannon/blob/main/docs/wire-checks.md)
 - [AIS and DSC input requirements](https://github.com/NearlCrews/signalk-nmea2000-emitter-cannon/blob/main/docs/ais-wire.md)
-- PGN reference in `docs/pgn-reference.md`: all 64 plugin PGNs, conversion
-  modules, bus-layer PGNs, and chartplotter guidance
-- Troubleshooting in `docs/troubleshooting.md`
-- Development guide in `docs/development.md`
-- Changelog in `CHANGELOG.md`
+- [Configuration guide](https://github.com/NearlCrews/signalk-nmea2000-emitter-cannon/blob/main/docs/configuration.md)
+- [PGN reference](https://github.com/NearlCrews/signalk-nmea2000-emitter-cannon/blob/main/docs/pgn-reference.md) (all 64 plugin PGNs, conversion modules, and vendor receive lists)
+- [Troubleshooting](https://github.com/NearlCrews/signalk-nmea2000-emitter-cannon/blob/main/docs/troubleshooting.md)
+- [Development guide](https://github.com/NearlCrews/signalk-nmea2000-emitter-cannon/blob/main/docs/development.md)
+- [Changelog](https://github.com/NearlCrews/signalk-nmea2000-emitter-cannon/blob/main/CHANGELOG.md)
 - [Contributing](https://github.com/NearlCrews/signalk-nmea2000-emitter-cannon/blob/main/.github/CONTRIBUTING.md)
 - [Security policy](https://github.com/NearlCrews/signalk-nmea2000-emitter-cannon/blob/main/.github/SECURITY.md)
 
-## Development
-
-The published plugin requires Node 22.0.0 or newer at runtime: its only runtime
-dependency is RxJS, and the build targets Node 22. Building from source needs a
-newer Node than running the plugin does, so the toolchain floor is stated
-separately in `devEngines`: Node 22 from 22.22.2, Node 24 from 24.15.0, or Node
-26. The repository pins Node 22.22.2 and npm 12.0.2 for development, and CI
-verifies on that toolchain floor and the current Node 24 release rather than on
-the lower runtime floor, because CI installs the full development tree.
-CanboatJS and `@canboat/ts-pgns` are exercised in the test suite and are not
-runtime dependencies. `signalk-nearlcrews-ui` 0.14.2 is bundled into the panel
-as a pinned development dependency, while React and React DOM `^19.2.0` are
-supplied by Signal K Admin.
-
-```bash
-git clone https://github.com/NearlCrews/signalk-nmea2000-emitter-cannon.git
-cd signalk-nmea2000-emitter-cannon
-npm install
-npm run hooks        # one-time: enable the repository-owned Git hooks
-npm run build        # esbuild plugin bundle plus webpack panel
-npm test             # Vitest suite
-npm run check        # type-check the plugin, the panel, and the tests
-npm run lint         # code, Markdown, and spelling checks
-npm run ci:workflows # action pins, pipeline shape, and browser installs
-npm run format       # Biome auto-format
-npm run verify       # local verification gate, run by the pre-push hook
-npm run verify:browser # verify plus the Chromium and WebKit panel checks
-```
-
-The repository-owned pre-commit hook runs `npm run verify:commit`: formatting,
-lint, architecture, and dead-code gates. The pre-push hook runs
-`npm run verify` serially. Run `npm run verify:browser` after a panel change and
-`npm run verify:release` before preparing a release. The browser checks drive
-Chromium and WebKit through Playwright, so run
-`npx playwright install chromium webkit` once after cloning.
-See `docs/development.md` for the full workflow.
-
 ## License
 
-Apache-2.0: see the `LICENSE` file for the full text. The software is
-provided "AS IS", without warranty of any kind. Data this plugin places on
-the NMEA 2000 bus is advisory: always carry independent means of navigation
-and verify against your primary instruments.
-
-## Acknowledgments
-
-Built on the foundation of [`signalk-to-nmea2000`](https://github.com/SignalK/signalk-to-nmea2000)
-by Scott Bender and the Signal K community. Full credit to the original
-authors for the conversion framework and PGN implementations. NMEA 2000
-Emitter Cannon is written and maintained by
-[Nearl Crews](https://github.com/NearlCrews).
-
-- [Signal K Project](https://signalk.org/) for the open marine data standard
-- [Canboat Project](https://github.com/canboat/canboat) for the NMEA 2000
-  protocol implementation that the canboatjs encoder is built on
-
-NMEA 2000 Emitter Cannon pairs well with sibling plugins that feed it Signal K
-data:
-[`signalk-virtual-weather-sensors`](https://github.com/NearlCrews/signalk-virtual-weather-sensors)
-publishes the environment paths the weather conversions read,
-[`signalk-synthetic-values`](https://github.com/NearlCrews/signalk-synthetic-values)
-combines redundant sensors onto one path before a conversion emits it, and
-[`signalk-crows-nest`](https://github.com/NearlCrews/signalk-crows-nest) and
-[`signalk-openrouter-companion`](https://github.com/NearlCrews/signalk-openrouter-companion)
-raise Signal K notifications that the `NOTIFICATIONS` conversion puts on a
-chartplotter's alarm screen.
+Apache-2.0. See [LICENSE](https://github.com/NearlCrews/signalk-nmea2000-emitter-cannon/blob/main/LICENSE)
+for the full text and
+[THIRD_PARTY_NOTICES.md](https://github.com/NearlCrews/signalk-nmea2000-emitter-cannon/blob/main/THIRD_PARTY_NOTICES.md)
+for bundled dependency licenses. The software is provided "AS IS" without
+warranty.
 
 ## Support
 
-Find this plugin useful? You can support its continued development by
-[buying me a coffee](https://www.buymeacoffee.com/nearlcrews).
+NMEA 2000 Emitter Cannon is built on
+[`signalk-to-nmea2000`](https://github.com/SignalK/signalk-to-nmea2000) by
+Scott Bender and the Signal K community, and maintained by
+[Nearl Crews](https://github.com/NearlCrews). Thanks to the
+[Signal K Project](https://signalk.org/) and the
+[Canboat Project](https://github.com/canboat/canboat). It pairs well with
+[`signalk-virtual-weather-sensors`](https://github.com/NearlCrews/signalk-virtual-weather-sensors),
+[`signalk-synthetic-values`](https://github.com/NearlCrews/signalk-synthetic-values),
+[`signalk-crows-nest`](https://github.com/NearlCrews/signalk-crows-nest), and
+[`signalk-openrouter-companion`](https://github.com/NearlCrews/signalk-openrouter-companion).
+
+Find this plugin useful? You can
+[buy me a coffee](https://www.buymeacoffee.com/nearlcrews).
 
 - [Report a bug](https://github.com/NearlCrews/signalk-nmea2000-emitter-cannon/issues/new?template=bug_report.yml)
 - [Request a feature](https://github.com/NearlCrews/signalk-nmea2000-emitter-cannon/issues/new?template=feature_request.yml)

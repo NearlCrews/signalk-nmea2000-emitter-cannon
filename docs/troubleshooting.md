@@ -14,16 +14,8 @@ and [provider limitations](wire-checks.md#provider-limitations).
 - **Check that any source filter you've set still matches a live `$source`.** A
   source filter that points at a decommissioned plugin or a device that no
   longer publishes the path silently rejects every delta and the conversion
-  appears to be enabled but emits nothing. Audit with:
-
-  ```bash
-  curl -s -H "Authorization: Bearer $TOKEN" \
-    "http://localhost:3000/signalk/v1/api/vessels/self/<path>" \
-    | jq -r '."$source"'
-  ```
-
-  Compare the result to the filter value saved in the admin UI for that
-  conversion.
+  appears to be enabled but emits nothing. See
+  [Configuration hygiene](#configuration-hygiene) below for the `curl` check.
 
 The conversion row and Status view narrow this down further:
 
@@ -192,12 +184,22 @@ on **All publishers**.
 
 ## Position or quality data disappears
 
-Compare the input publisher, UTC time and age in **Status**. GPS stops when
-the receiver stops. A known invalid fix suppresses position even if the
-decoder supplied coordinates. Quality fields from another receiver or epoch
-are omitted. Check the source clock, GNSS method and integrity paths.
-A GGA or GNS altitude needs geoidal separation from that same fix. Do not
-increase the resend interval to mask a failed source.
+In **Status**, compare the publisher, sample UTC time and age for position
+and quality. Position, COG, SOG and dilution inputs expire after three
+seconds. Check the receiver clock and source filters before adjusting timers.
+Increasing the resend interval cannot restore an expired fix.
+
+- **Rapid position but no quality.** PGN 129025 can arrive before PGN
+  129029. The plugin allows up to 200 ms for details and limits 129029 to
+  one report per second. Check that quality and position share a publisher
+  and fix timestamp. A known invalid fix suppresses position.
+- **One last detailed report after input stops.** An early fix may wait
+  for the next output slot. Check its original timestamp and sequence
+  identifier. Repeated reports with new times warrant checking whether an
+  upstream publisher is assigning fresh timestamps to cached positions.
+- **Missing altitude.** GGA and GNS antenna altitude needs signed geoidal
+  separation from the same fix to calculate WGS-84 height. See
+  [freshness and resend](output-safety.md#freshness-and-resend).
 
 ## AIS or DSC output is missing
 
@@ -328,15 +330,11 @@ configured (usually the vessel's MMSI in urn form).
 
 ## No yellow delta-rate bar next to this plugin in the Signal K dashboard
 
-Expected. The yellow bar in the Signal K admin dashboard's **Plugins activity**
-section visualizes a plugin's `deltaRate`: the rate of Signal K deltas it
-*produces* into the server via `app.handleMessage(pluginId, delta)`. This
-plugin is an outbound emitter: it *consumes* Signal K data and writes NMEA 2000
-messages out to the bus. Its activity is correctly reported through a different
-API (`app.reportOutputMessages`) and appears as the plain **"X msg/s"** number
-to the right of the plugin name. That's the right metric for a plugin of this
-type; the bar will always be absent unless the NOTIFICATIONS conversion is
-enabled and actively injecting alerts back into Signal K.
+The yellow bar measures Signal K deltas a plugin produces. Emitter Cannon
+consumes deltas and reports accepted output through `app.reportOutputMessages`.
+Look for **X msg/s** next to the plugin name. Check **Status** for previews,
+rejections and failed writes. The plugin no longer writes alert IDs back
+into Signal K notifications.
 
 ## Configuration hygiene
 

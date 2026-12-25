@@ -73,8 +73,9 @@ A resend uses the original timestamp and checks freshness again.
   faster than the output rate, the newest replaces the pending one.
   Wire timing also depends on the server, gateway and bus.
 - If input stops, one pending report may still go out with its original
-  time and SID. Invalid positions, a publisher change, expiry or shutdown
-  cancel the pending fix. Continuing rapid positions can provide full
+  time and SID. An invalid position from the active receiver,
+  a publisher change, expiry or shutdown cancels the pending fix. A disconnect
+  from a different receiver does not cancel it. Continuing rapid positions can provide full
   reports without old quality if the detailed stream stops.
 - PGN 129029 reads quality, integrity, DOP, altitude and differential data
   only for the same fix. Known invalid fixes suppress position. Mixed valid

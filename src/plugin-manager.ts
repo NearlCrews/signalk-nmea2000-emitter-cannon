@@ -1227,6 +1227,13 @@ export class PluginManager {
 			return inputs.map((input, i) => (input ? values[i] : null));
 		};
 		this.freshInputProviders.set(conversion, snapshot);
+		if (conversion.onStreamStart) {
+			this.unsubscribes.push(
+				conversion.onStreamStart((message) => {
+					void this.processOutput(conversion, options, [message]);
+				}),
+			);
+		}
 
 		keys.forEach((skKey, idx) => {
 			// Accept both shapes during the legacy-flat to nested-sources transition.
@@ -1288,11 +1295,12 @@ export class PluginManager {
 					timestamp: at,
 					revision: (previous?.revision ?? 0) + 1,
 				};
+				if (conversion.onStreamValue?.(idx, input, streamData.value) === false) return;
 				hasInput = true;
 				samples[idx] = input;
 				values[idx] = streamData.value;
 				this.recordInput(conversion.optionKey, skKey, input, timeout);
-				conversion.onStreamValue?.(idx, input, streamData.value);
+
 				if (refreshInterval === undefined) combinedBus.next();
 			});
 			if (unsubscribe) {

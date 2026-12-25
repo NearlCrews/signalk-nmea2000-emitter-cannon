@@ -44,7 +44,8 @@ export function isConversionOptions(v: ConversionOptions | undefined): v is Conv
 // modules declare a precise input type. Switching to arrow-style under
 // strictFunctionTypes would break compilation in every module.
 export interface SubConversionModule<T extends unknown[] = unknown[]> {
-	onStreamValue?(index: number, input: StreamInput, value: unknown): void;
+	/** Return false to discard a replay before it replaces the selected sample. */
+	onStreamValue?(index: number, input: StreamInput, value: unknown): boolean;
 	onStreamInputs?(inputs: readonly (StreamInput | undefined)[]): void;
 	title?: string;
 	/**
@@ -76,7 +77,10 @@ export interface SubConversionModule<T extends unknown[] = unknown[]> {
 }
 
 export interface ConversionModule<T extends unknown[] = unknown[]> {
-	onStreamValue?(index: number, input: StreamInput, value: unknown): void;
+	/** Route delayed stream output through the normal validation and readiness gates. */
+	onStreamStart?(emit: (message: N2KMessage) => void): () => void;
+	/** Return false to discard a replay before it replaces the selected sample. */
+	onStreamValue?(index: number, input: StreamInput, value: unknown): boolean;
 	onStreamInputs?(inputs: readonly (StreamInput | undefined)[]): void;
 	title: string;
 	optionKey: string;

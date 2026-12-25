@@ -169,13 +169,199 @@ function fixAltitude(
 	return altitude;
 }
 
+interface Report {
+	input: StreamInput | undefined;
+	message: N2KMessage;
+	detailed: boolean;
+}
+
+function reportFor(
+	app: SignalKApp,
+	input: StreamInput | undefined,
+	position: GpsPosition,
+	sid: number | undefined,
+): Report | undefined {
+	const quality = fixQuality(app, input);
+	if (!quality) return undefined;
+	const timestamp = input?.timestamp ?? Date.now();
+	const { date, time } = toN2KDateTime(new Date(timestamp));
+	if (!isIntegerInRange(date, 0, 65532)) return undefined;
+	const value = (key: string) => fixLeaf(app, input, key)?.value;
+	const gnssType = value("type");
+	const integrity = value("integrity");
+	const numberOfSvs = value("satellites");
+	const hdop = value("horizontalDilution");
+	const pdop = value("positionDilution");
+	const geoidalSeparation = value("geoidalSeparation");
+
+	const fields: N2KMessage["fields"] = {
+		sid,
+		referenceStations: 0,
+		date,
+		time,
+		latitude: position.latitude,
+		longitude: position.longitude,
+	};
+	const gnssTypeLabel = lookupLabel(GNSS_TYPE_BY_SK, gnssType);
+	if (gnssTypeLabel !== undefined) fields.gnssType = gnssTypeLabel;
+	if (quality.method !== undefined) fields.method = quality.method;
+	fields.integrity = fixIntegrity(integrity, quality.status);
+	// The satellite count and both dilution figures are narrow wire
+	// fields (uint8 and int16 at 0.01). An out-of-range value would wrap
+	// rather than be rejected, so a bogus reading is dropped instead.
+	if (isIntegerInRange(numberOfSvs, 0, MAX_SATELLITE_COUNT)) fields.numberOfSvs = numberOfSvs;
+	const hdopValue = toFiniteInRange(hdop, 0, MAX_N2K_DOP);
+	if (hdopValue !== undefined) fields.hdop = hdopValue;
+	const separation = toFiniteInRange(
+		geoidalSeparation,
+		MIN_GEOIDAL_SEPARATION_M,
+		MAX_GEOIDAL_SEPARATION_M,
+	);
+	if (separation !== undefined) fields.geoidalSeparation = separation;
+	const altitude = fixAltitude(position, fixLeaf(app, input, "antennaAltitude"), separation);
+	if (altitude !== undefined) fields.altitude = altitude;
+	const referenceStationId = value("differentialReference");
+	const ageOfDgnssCorrections = toFiniteInRange(
+		value("differentialAge"),
+		0,
+		MAX_DIFFERENTIAL_AGE_S,
+	);
+	if (
+		isIntegerInRange(referenceStationId, 0, MAX_DIFFERENTIAL_REFERENCE) &&
+		ageOfDgnssCorrections !== undefined
+	) {
+		fields.referenceStations = 1;
+		fields.list = [{ referenceStationId, ageOfDgnssCorrections }];
+	}
+	const pdopValue = toFiniteInRange(pdop, 0, MAX_N2K_DOP);
+	if (pdopValue !== undefined) fields.pdop = pdopValue;
+
+	return {
+		input,
+		detailed:
+			quality.method !== undefined ||
+			quality.status !== undefined ||
+			integrity !== undefined ||
+			hdopValue !== undefined ||
+			pdopValue !== undefined ||
+			fields.numberOfSvs !== undefined ||
+			(altitude !== undefined && position.altitude === undefined),
+		message: { prio: N2K_DEFAULT_PRIORITY, pgn: 129029, dst: N2K_BROADCAST_DST, fields },
+	};
+}
+
+// Wait briefly for a slower receiver sentence before giving a rapid-only
+// position the first slot. Subsequent slots are measured from actual output,
+// never by rounding the receiver clock or changing the time in the payload.
+const DETAIL_WAIT_MS = 200;
+
 export default function createGpsConversion(
 	app: SignalKApp,
 	gnss = new GnssFixSid(),
 ): ConversionModule<[GpsPosition | null]> {
-	let lastUpdate: number | null = null;
 	let input: StreamInput | undefined;
+	let inWindow: Report | undefined;
+	let pending: Report | undefined;
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	let emit: ((message: N2KMessage) => void) | undefined;
+	let lastWrite: number | undefined;
+	let lastEpoch: number | undefined;
+	let source: string | undefined;
+	let preferDetailsUntil = 0;
 
+	function cancel() {
+		clearTimeout(timer);
+		timer = undefined;
+		pending = undefined;
+		inWindow = undefined;
+	}
+
+	function fresh(report: Report) {
+		const sample = report.input;
+		if (!sample) return true;
+		const age = Date.now() - sample.timestamp;
+		if (sample.source !== source || age >= FIX_STALE_MS || age < -1000) return false;
+		const quality = fixQuality(app, sample);
+		if (!quality) return false;
+		// A late warning for this exact epoch must not be masked by an earlier
+		// Safe indication, nor should newer epochs erase the captured warning.
+		const integrity = fixIntegrity(fixLeaf(app, sample, "integrity")?.value, quality.status);
+		report.message.fields.integrity = fixIntegrity(report.message.fields.integrity, integrity);
+		return true;
+	}
+
+	function take(report: Report) {
+		lastWrite = performance.now();
+		lastEpoch = report.input?.timestamp ?? Date.now();
+		clearTimeout(timer);
+		timer = undefined;
+		pending = undefined;
+		return report.message;
+	}
+
+	function flush() {
+		timer = undefined;
+		if (!pending || !emit) return;
+		try {
+			// A detailed fix can arrive just before a rapid-only timer fires,
+			// while the audit callback is still waiting for the rest of its batch.
+			if (!pending.detailed && inWindow && fresh(inWindow)) {
+				pending = undefined;
+				return;
+			}
+			if (!fresh(pending)) {
+				pending = undefined;
+				return;
+			}
+			const remaining =
+				lastWrite === undefined ? 0 : lastWrite + GNSS_RATE_LIMIT_MS - performance.now();
+			if (remaining > 0) {
+				timer = setTimeout(flush, Math.ceil(remaining));
+				return;
+			}
+			emit(take(pending));
+		} catch (error) {
+			pending = undefined;
+			app.error(`Error validating deferred GNSS report: ${String(error)}`);
+		}
+	}
+
+	function schedule(report: Report): N2KMessage | undefined {
+		// Source time identifies a fix. Only the monotonic clock controls pacing.
+		const now = performance.now();
+		const timestamp = report.input?.timestamp ?? Date.now();
+		if (lastEpoch !== undefined && timestamp <= lastEpoch) return undefined;
+		// Direct conversion calls have no timer owner. Keep their sample-time
+		// contract. The live stream owns the timeout and clears it on stop.
+		if (!emit)
+			return lastEpoch === undefined || timestamp - lastEpoch >= GNSS_RATE_LIMIT_MS
+				? take(report)
+				: undefined;
+		// Leave one jitter allowance after the next expected full fix.
+		// Early rapid positions are still sent immediately as PGN 129025.
+		if (report.detailed) preferDetailsUntil = now + GNSS_RATE_LIMIT_MS + DETAIL_WAIT_MS;
+		else if (pending?.detailed) return undefined;
+		else if (
+			lastEpoch !== undefined &&
+			timestamp - lastEpoch < GNSS_RATE_LIMIT_MS - DETAIL_WAIT_MS &&
+			now < preferDetailsUntil
+		)
+			return undefined;
+		let wait =
+			lastWrite === undefined
+				? report.detailed
+					? 0
+					: DETAIL_WAIT_MS
+				: lastWrite + GNSS_RATE_LIMIT_MS - now;
+		if (!report.detailed) wait = Math.max(wait, preferDetailsUntil - now);
+		if (wait <= 0) return take(report);
+		// One replaceable snapshot, never a queue of stale fixes. More input
+		// updates the candidate without moving the deadline.
+		pending = report;
+		if (report.detailed) clearTimeout(timer);
+		if (report.detailed || timer === undefined) timer = setTimeout(flush, Math.ceil(wait));
+		return undefined;
+	}
 	return {
 		title: "GPS Position (PGNs 129025, 129029)",
 		optionKey: "GPS",
@@ -184,26 +370,57 @@ export default function createGpsConversion(
 		keys: ["navigation.position"],
 		timeouts: [FIX_STALE_MS],
 		allowResend: false,
+
+		onStreamStart(output) {
+			emit = output;
+			return () => {
+				cancel();
+				emit = undefined;
+			};
+		},
 		onStreamValue: (_index, sample, value) => {
-			// A COG or DOP timer can run before the GPS callback in this batch.
-			gnss.observe(sample, validPosition(value) && fixQuality(app, sample) ? value : undefined);
+			if (source !== sample.source) {
+				// A delayed duplicate from the previous receiver must not evict a
+				// newer pending fix or restart its own sequence after failover.
+				if (gnss.alreadyObserved(sample)) return false;
+				cancel();
+				source = sample.source;
+				lastEpoch = undefined;
+				preferDetailsUntil = 0;
+			}
+			if (!validPosition(value) || !fixQuality(app, sample)) {
+				gnss.observe(sample);
+				cancel();
+				return true;
+			}
+			gnss.observe(sample, value);
+			// Audit windows may contain both a full and a rapid fix. Capture the
+			// complete fix while its SID and source-specific leaves still match.
+			if (emit) {
+				const sid = gnss.current(sample);
+				if (sid !== undefined) {
+					const report = reportFor(app, sample, value, sid);
+					if (report?.detailed) inWindow = report;
+				}
+			}
+			return true;
 		},
 		onStreamInputs: (inputs) => {
 			input = inputs[0];
 		},
 		callback: ((position: GpsPosition | null) => {
-			if (!validPosition(position)) return [];
-			// Recheck after stream coalescing in case the same-epoch quality
-			// arrived after the position. Invalid fixes must never reach rapid output.
-			const quality = fixQuality(app, input);
-			if (!quality) {
-				if (input) gnss.observe(input);
+			if (!validPosition(position)) {
+				cancel();
 				return [];
 			}
-			const timestamp = input?.timestamp ?? Date.now();
 			const sid = gnss.current(input);
 			if (input?.source && sid === undefined) return [];
-
+			const current = reportFor(app, input, position, sid);
+			if (!current) {
+				if (input) gnss.observe(input);
+				cancel();
+				return [];
+			}
 			const res: N2KMessage[] = [
 				{
 					prio: N2K_DEFAULT_PRIORITY,
@@ -216,71 +433,12 @@ export default function createGpsConversion(
 				},
 			];
 
-			if (lastUpdate === null || timestamp - lastUpdate >= GNSS_RATE_LIMIT_MS) {
-				lastUpdate = timestamp;
-				const { date, time } = toN2KDateTime(new Date(timestamp));
-				if (!isIntegerInRange(date, 0, 65532)) return res;
-				const value = (key: string) => fixLeaf(app, input, key)?.value;
-				const gnssType = value("type");
-				const integrity = value("integrity");
-				const numberOfSvs = value("satellites");
-				const hdop = value("horizontalDilution");
-				const pdop = value("positionDilution");
-				const geoidalSeparation = value("geoidalSeparation");
-
-				const fields: N2KMessage["fields"] = {
-					sid,
-					referenceStations: 0,
-					date,
-					time,
-					latitude: position.latitude,
-					longitude: position.longitude,
-				};
-				const gnssTypeLabel = lookupLabel(GNSS_TYPE_BY_SK, gnssType);
-				if (gnssTypeLabel !== undefined) fields.gnssType = gnssTypeLabel;
-				if (quality.method !== undefined) fields.method = quality.method;
-				fields.integrity = fixIntegrity(integrity, quality.status);
-				// The satellite count and both dilution figures are narrow wire
-				// fields (uint8 and int16 at 0.01). An out-of-range value would wrap
-				// rather than be rejected, so a bogus reading is dropped instead.
-				if (isIntegerInRange(numberOfSvs, 0, MAX_SATELLITE_COUNT)) fields.numberOfSvs = numberOfSvs;
-				const hdopValue = toFiniteInRange(hdop, 0, MAX_N2K_DOP);
-				if (hdopValue !== undefined) fields.hdop = hdopValue;
-				const separation = toFiniteInRange(
-					geoidalSeparation,
-					MIN_GEOIDAL_SEPARATION_M,
-					MAX_GEOIDAL_SEPARATION_M,
-				);
-				if (separation !== undefined) fields.geoidalSeparation = separation;
-				const altitude = fixAltitude(position, fixLeaf(app, input, "antennaAltitude"), separation);
-				if (altitude !== undefined) fields.altitude = altitude;
-				const referenceStationId = value("differentialReference");
-				const ageOfDgnssCorrections = toFiniteInRange(
-					value("differentialAge"),
-					0,
-					MAX_DIFFERENTIAL_AGE_S,
-				);
-				if (
-					isIntegerInRange(referenceStationId, 0, MAX_DIFFERENTIAL_REFERENCE) &&
-					ageOfDgnssCorrections !== undefined
-				) {
-					fields.referenceStations = 1;
-					fields.list = [{ referenceStationId, ageOfDgnssCorrections }];
-				}
-				const pdopValue = toFiniteInRange(pdop, 0, MAX_N2K_DOP);
-				if (pdopValue !== undefined) fields.pdop = pdopValue;
-
-				res.push({
-					prio: N2K_DEFAULT_PRIORITY,
-					pgn: 129029,
-					dst: N2K_BROADCAST_DST,
-					fields,
-				});
-			}
-
+			const candidate = !current.detailed && inWindow && fresh(inWindow) ? inWindow : current;
+			inWindow = undefined;
+			const full = schedule(candidate);
+			if (full) res.push(full);
 			return res;
 		}) as ConversionCallback<[GpsPosition | null]>,
-
 		tests: [
 			{
 				// No matching source or timestamp. Ignore even plausible quality

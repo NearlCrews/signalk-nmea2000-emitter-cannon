@@ -1,3 +1,4 @@
+import { STREAM_DEBOUNCE_MS } from "../constants.js";
 import type { StreamInput } from "../types/index.js";
 
 // Adapted from sirlanz's per-fix sequence counter in PR #58. The counter
@@ -8,6 +9,7 @@ const N2K_SID_MAX = 252;
 const MAX_RECEIVERS = 32;
 
 interface Fix {
+	observed: number;
 	timestamp: number;
 	sid: number;
 }
@@ -19,6 +21,10 @@ export function sameSample(a?: StreamInput, b?: StreamInput): boolean {
 export class GnssFixSid {
 	private sid = -1;
 	private fixes = new Map<string, Fix>();
+	// A rapid sample can arrive before the DOP, satellite or COG callback for
+	// the previous fix runs. Only retain positions superseded within the
+	// audit window. Allow one extra window of callback scheduling latency.
+	private window: Array<Fix & { source: string }> = [];
 
 	// Called when a position arrives, before any of the stream timers can
 	// run. This also handles COG or DOP arriving first in the same delta.
@@ -29,6 +35,7 @@ export class GnssFixSid {
 		if (previous && timestamp < previous.timestamp) return;
 		if (!position) {
 			this.fixes.delete(source);
+			this.window = this.window.filter((fix) => fix.source !== source);
 			return;
 		}
 		// Different sentence precision at a single epoch must not relabel
@@ -40,10 +47,30 @@ export class GnssFixSid {
 			const oldest = this.fixes.keys().next().value;
 			if (oldest !== undefined) this.fixes.delete(oldest);
 		}
-		this.fixes.set(source, {
-			timestamp,
-			sid: this.sid,
-		});
+		const now = Date.now();
+		this.window = this.window.filter((fix) => now - fix.observed <= 2 * STREAM_DEBOUNCE_MS);
+		if (previous && now - previous.observed <= STREAM_DEBOUNCE_MS) {
+			if (this.window.length >= MAX_RECEIVERS) this.window.shift();
+			this.window.push({ ...previous, source });
+		}
+		this.fixes.set(source, { timestamp, sid: this.sid, observed: now });
+	}
+
+	alreadyObserved(input: StreamInput): boolean {
+		const previous = input.source ? this.fixes.get(input.source) : undefined;
+		return previous !== undefined && input.timestamp <= previous.timestamp;
+	}
+
+	correlated(input?: StreamInput): number | undefined {
+		const current = this.current(input);
+		if (current !== undefined || !input?.source || Date.now() - input.timestamp >= FIX_STALE_MS)
+			return current;
+		return this.window.find(
+			(fix) =>
+				input.source === fix.source &&
+				input.timestamp === fix.timestamp &&
+				Date.now() - fix.observed <= 2 * STREAM_DEBOUNCE_MS,
+		)?.sid;
 	}
 
 	// Omitting SID encodes 0xff (unavailable). Do not tag a stale or

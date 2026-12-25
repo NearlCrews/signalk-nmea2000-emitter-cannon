@@ -195,6 +195,18 @@ enabled because GitHub rejects uploads from the competing configuration.
 
 ## Testing
 
+Run `npm test -- gnssFixSid replaySafety` to exercise timed synthetic
+positions, receiver changes, alarms, depth, AIS and DSC in memory.
+These tests run in CI without any capture files or network interface.
+A detailed position may arrive just before the next full report is due.
+Check the original timestamp and SID separately from the output time.
+
+For the optional BoatPi tests, build the plugin, then follow the replay
+guide in the BoatPi workspace. The private recording stays outside this
+repository. Verify native echo suppression separately from encoding
+through a simulated publisher. Use only an isolated virtual CAN interface
+for transport tests.
+
 See [wire checks](wire-checks.md) for the independent byte packer and drift
 gate and [encoder units](encoder-units.md) for the optional second encoder.
 Use `SIGNALK_NODE_MODULES` to point the AIS tests at a disposable server's

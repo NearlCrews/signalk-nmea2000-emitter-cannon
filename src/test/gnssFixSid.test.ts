@@ -332,14 +332,16 @@ describe("GNSS fields and independent little-endian payloads", () => {
 	});
 });
 
-it("never replays a position or retags a cached input across silence or restart", async () => {
+function replay() {
+	const writes: number[] = [];
+	const tree = new Map<string, ReturnType<typeof leaf>>();
 	const messages: N2KMessage[] = [];
 	const listeners = new Map<string, (delta: unknown) => void>();
 	const app = {
 		debug: () => {},
 		setPluginStatus: () => {},
 		setPluginError: () => {},
-		getSelfPath: () => undefined,
+		getSelfPath: (path: string) => tree.get(path),
 		getPath: () => undefined,
 		reportOutputMessages: () => {},
 		error: (message: string) => {
@@ -347,6 +349,7 @@ it("never replays a position or retags a cached input across silence or restart"
 		},
 		emit: (_event: string, message: N2KMessage) => {
 			messages.push(message);
+			if (message.pgn === 129029) writes.push(Date.now());
 			return true;
 		},
 		streambundle: {
@@ -377,11 +380,24 @@ it("never replays a position or retags a cached input across silence or restart"
 		});
 		return manager;
 	};
-	function send(path: string, value: unknown, timestamp = Date.now()) {
+	function send(path: string, value: unknown, timestamp = Date.now(), source = "receiverA") {
+		tree.set(path, leaf(value, source, timestamp));
 		const listener = listeners.get(path);
 		if (!listener) throw new Error(`Not subscribed: ${path}`);
-		listener({ ...leaf(value, "receiverA", timestamp), path, isMeta: false });
+		listener({ ...leaf(value, source, timestamp), path, isMeta: false });
 	}
+	const full = () => messages.filter((m) => m.pgn === 129029);
+	function detailed(latitude: number, source = "receiverA", timestamp = Date.now()) {
+		tree.set("navigation.gnss.methodQuality", leaf("GNSS Fix", source, timestamp));
+		tree.set("navigation.gnss.antennaAltitude", leaf(latitude + 10, source, timestamp));
+		send("navigation.gnss.horizontalDilution", latitude / 10, timestamp, source);
+		send("navigation.position", { latitude, longitude: 2 }, timestamp, source);
+	}
+	return { start, send, listeners, messages, full, writes, detailed, tree };
+}
+
+it("never replays a position or retags a cached input across silence or restart", async () => {
+	const { start, send, listeners, messages } = replay();
 	const first = start();
 	send("navigation.courseOverGroundTrue", 1);
 	send("navigation.speedOverGround", 2);
@@ -405,4 +421,174 @@ it("never replays a position or retags a cached input across silence or restart"
 	expect(encode(messages[0]).bytes[0]).toBe(255);
 	second.stop();
 	expect(listeners.size).toBe(0);
+});
+
+describe("mixed-rate position replay", () => {
+	it("preserves complete fixes through rapid updates, jitter and changing quality", async () => {
+		const { start, send, full, writes, detailed, messages } = replay();
+		const manager = start();
+		const offsets = [120, 1090, 2120, 2995, 4100, 5080];
+		for (let t = 0; t <= 5500; t += 5) {
+			if (t % 100 === 0) send("navigation.position", position);
+			const index = offsets.indexOf(t);
+			if (index >= 0) detailed(10 + index);
+			await vi.advanceTimersByTimeAsync(5);
+		}
+		expect(messages.filter((m) => m.pgn === 129025).length).toBeGreaterThan(50);
+		expect(full()).toHaveLength(offsets.length);
+		for (const [i, t] of offsets.entries()) {
+			const message = full()[i];
+			const bytes = encode(message).bytes;
+			expect(bytes.readUInt32LE(3)).toBe((1250 + t) * 10);
+			expect(message?.fields).toMatchObject({
+				latitude: 10 + i,
+				altitude: 20 + i,
+				method: "GNSS fix",
+				hdop: (10 + i) / 10,
+			});
+			expect(
+				messages.some(
+					(m) => m.pgn === 129539 && m.fields.hdop === (10 + i) / 10 && m.fields.sid === bytes[0],
+				),
+			).toBe(true);
+			if (i) expect(Number(writes[i]) - Number(writes[i - 1])).toBeGreaterThanOrEqual(1000);
+		}
+		manager.stop();
+	});
+	it("keeps a complete sample even when a newer rapid fix wins the same stream window", async () => {
+		const { start, send, full, detailed, messages } = replay();
+		const manager = start();
+		detailed(15);
+		await vi.advanceTimersByTimeAsync(4);
+		send("navigation.position", position);
+		await vi.advanceTimersByTimeAsync(30);
+		expect(messages.find((m) => m.pgn === 129025)?.fields.latitude).toBe(1);
+		expect(full()[0]?.fields).toMatchObject({ latitude: 15, sid: 0, altitude: 25 });
+		manager.stop();
+	});
+	it("retains jittered plain positions without inventing a fix during silence", async () => {
+		const { start, send, full, writes } = replay();
+		const manager = start();
+		for (const t of [0, 960, 2010, 2950]) {
+			await vi.advanceTimersByTimeAsync(epoch + t - Date.now());
+			send("navigation.position", position);
+		}
+		await vi.advanceTimersByTimeAsync(6000);
+		expect(full().map((m) => encode(m).bytes.readUInt32LE(3))).toEqual([
+			12500, 22100, 32600, 42000,
+		]);
+		expect(writes.slice(1).every((t, i) => t - Number(writes[i]) >= 1000)).toBe(true);
+		manager.stop();
+	});
+	it.each(["stop", "invalid", "failover", "late invalid quality", "expired"])(
+		"cancels pending reports on %s",
+		async (reason) => {
+			const { start, send, full, detailed, tree } = replay();
+			const manager = start();
+			detailed(15);
+			await vi.advanceTimersByTimeAsync(900);
+			detailed(16);
+			await vi.advanceTimersByTimeAsync(25);
+			if (reason === "stop") manager.stop();
+			if (reason === "invalid") send("navigation.position", null);
+			if (reason === "failover") detailed(17, "receiverB");
+			if (reason === "late invalid quality")
+				tree.set("navigation.gnss.status", leaf("Not Valid", "receiverA", epoch + 900));
+			if (reason === "expired") vi.setSystemTime(Date.now() + 4000);
+			await vi.advanceTimersByTimeAsync(3000);
+			expect(full().map((m) => m.fields.latitude)).toEqual(reason === "failover" ? [15, 17] : [15]);
+			if (reason !== "stop") manager.stop();
+			expect(vi.getTimerCount()).toBe(0);
+		},
+	);
+});
+
+it("falls back to fresh rapid positions after quality stops, then resumes complete reports", async () => {
+	const { start, send, detailed, full, writes } = replay();
+	const manager = start();
+	detailed(9);
+	await vi.advanceTimersByTimeAsync(1000);
+	send("navigation.position", position);
+	await vi.advanceTimersByTimeAsync(300);
+	expect(full()).toHaveLength(2);
+	expect(full()[1]?.fields).not.toHaveProperty("method");
+	for (let i = 0; i < 30; i++) {
+		send("navigation.position", position);
+		await vi.advanceTimersByTimeAsync(100);
+	}
+	detailed(10);
+	await vi.advanceTimersByTimeAsync(2500);
+	expect(full().at(-1)?.fields).toMatchObject({ method: "GNSS fix", latitude: 10 });
+	expect(full().length).toBeGreaterThanOrEqual(5);
+	expect(writes.slice(1).every((t, i) => t - Number(writes[i]) >= 1000)).toBe(true);
+	manager.stop();
+});
+
+it("propagates a same-epoch integrity downgrade while waiting for the next slot", async () => {
+	const { start, detailed, tree, full } = replay();
+	const manager = start();
+	detailed(9);
+	await vi.advanceTimersByTimeAsync(950);
+	tree.set("navigation.gnss.integrity", leaf("Safe"));
+	detailed(10);
+	await vi.advanceTimersByTimeAsync(20);
+	tree.set("navigation.gnss.integrity", leaf("Unsafe", "receiverA", epoch + 950));
+	await vi.advanceTimersByTimeAsync(120);
+	expect(full()[1]?.fields.integrity).toBe("Unsafe");
+	manager.stop();
+});
+
+it("ignores a buffered duplicate from the previous publisher during failover", async () => {
+	const { start, detailed, full, messages } = replay();
+	const manager = start();
+	detailed(9);
+	await vi.advanceTimersByTimeAsync(500);
+	detailed(10, "receiverB");
+	await vi.advanceTimersByTimeAsync(200);
+	detailed(9, "receiverA", epoch);
+	await vi.advanceTimersByTimeAsync(1600);
+	for (const pgn of [129025, 129029])
+		expect(messages.filter((m) => m.pgn === pgn).map((m) => m.fields.latitude)).toEqual([9, 10]);
+	expect(full()[1]?.fields.sid).toBe(1);
+	manager.stop();
+});
+
+it("lets a detailed arrival win over a plain startup timer inside the audit window", async () => {
+	const { start, detailed, full, send } = replay();
+	const manager = start();
+	send("navigation.position", position);
+	await vi.advanceTimersByTimeAsync(205);
+	detailed(10);
+	await vi.advanceTimersByTimeAsync(2);
+	send("navigation.position", position);
+	await vi.advanceTimersByTimeAsync(2000);
+	expect(full().map((m) => m.fields.latitude)).toEqual([10]);
+	manager.stop();
+});
+
+it("correlates same-window inputs across brief callback delays but never during a resend", () => {
+	const fixes = new GnssFixSid();
+	const input = sample();
+	fixes.observe(input, position);
+	vi.advanceTimersByTime(5);
+	fixes.observe(sample(), position);
+	vi.advanceTimersByTime(10);
+	expect(fixes.correlated(input)).toBe(0);
+	expect(fixes.correlated(sample("receiverB", input.timestamp))).toBeUndefined();
+	vi.advanceTimersByTime(1000);
+	expect(fixes.correlated(input)).toBeUndefined();
+});
+
+it("paces writes on elapsed time even when the wall clock jumps forward", async () => {
+	const { start, detailed, full } = replay();
+	const manager = start();
+	detailed(9);
+	await vi.advanceTimersByTimeAsync(50);
+	vi.setSystemTime(Date.now() + 2000);
+	detailed(10);
+	await vi.advanceTimersByTimeAsync(900);
+	expect(full()).toHaveLength(1);
+	await vi.advanceTimersByTimeAsync(100);
+	expect(full()).toHaveLength(2);
+	manager.stop();
 });

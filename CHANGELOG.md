@@ -48,6 +48,10 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- Preserve GNSS quality on mixed rapid and detailed position streams.
+  Early PGN 129029 updates can wait for their next output slot without
+  changing their fix time or SID. Discard delayed duplicates on failover.
+
 - GPS no longer replays stale positions. Correlate GNSS quality and SIDs by
   receiver and epoch, retain exact 1 Hz fixes and handle altitude and null
   satellites. Adapted the sequence work in [#58](https://github.com/NearlCrews/signalk-nmea2000-emitter-cannon/pull/58)

@@ -66,6 +66,16 @@ A resend uses the original timestamp and checks freshness again.
   timestamp. PGNs 129026, 129029, 129539 and 129540 share SID 0 through 252
   only for correlated samples. Without a matching fix the SID is unavailable.
   A new epoch at standstill advances the SID. Resends never do.
+- PGN 129025 stays on the rapid stream. For PGN 129029 the scheduler
+  allows up to 200 ms for details at startup and after the expected
+  one-second interval. A complete fix takes priority over a plain position.
+  One pending report can absorb early arrivals. When complete fixes arrive
+  faster than the output rate, the newest replaces the pending one.
+  Wire timing also depends on the server, gateway and bus.
+- If input stops, one pending report may still go out with its original
+  time and SID. Invalid positions, a publisher change, expiry or shutdown
+  cancel the pending fix. Continuing rapid positions can provide full
+  reports without old quality if the detailed stream stops.
 - PGN 129029 reads quality, integrity, DOP, altitude and differential data
   only for the same fix. Known invalid fixes suppress position. Mixed valid
   GNS methods leave the method unavailable. Unknown integrity defaults to

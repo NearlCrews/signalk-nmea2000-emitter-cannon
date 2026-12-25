@@ -74,7 +74,7 @@ export default function createGnssDataConversions(
 						pgn: 129539,
 						dst: N2K_BROADCAST_DST,
 						fields: {
-							sid: gnss.current(dopInputs[0]),
+							sid: gnss.correlated(dopInputs[0]),
 							hdop: hdopValue,
 							...(vdop === undefined ? {} : { vdop }),
 						},
@@ -204,7 +204,7 @@ export default function createGnssDataConversions(
 						pgn: 129540,
 						dst: N2K_BROADCAST_DST,
 						fields: {
-							sid: gnss.current(satelliteInput),
+							sid: gnss.correlated(satelliteInput),
 							// satsInView is the count of emitted repeating-group
 							// entries. A provider's reported count can exceed the
 							// actual satellites array, so the encoded list length is

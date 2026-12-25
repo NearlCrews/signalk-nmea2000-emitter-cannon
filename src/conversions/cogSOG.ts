@@ -74,7 +74,7 @@ export default function createCogSogConversion(
 					pgn: 129026,
 					dst: N2K_BROADCAST_DST,
 					fields: {
-						sid: gnss.current(sample),
+						sid: gnss.correlated(sample),
 						cogReference: "True",
 						// COG is an unsigned [0, 2pi) field; see toUnsignedAngle.
 						cog: toUnsignedAngle(validCourse),

@@ -48,6 +48,11 @@ for depth offsets and GNSS fix association.
 | 130577 | Direction Data | `directionData.ts` |
 | 130578 | Vessel Speed Components | `vesselSpeedComponents.ts` |
 
+`GPS` sends rapid positions independently of PGN 129029. The full report
+prefers a detailed fix, retains its source timestamp and SID, and waits for
+the next available one-second slot if early. See [freshness and resend](output-safety.md#freshness-and-resend)
+for fallback and cancellation.
+
 `GNSS_DOPS` emits HDOP and derives VDOP when both Signal K HDOP and PDOP are
 valid. PDOP alone has no direct PGN 129539 field and does not produce an empty
 frame. `GNSS_SATELLITES` subscribes to the composite satellites-in-view list;

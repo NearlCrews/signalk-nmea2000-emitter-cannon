@@ -36,7 +36,10 @@ function check(fields: Field[], values: Record<string, unknown>): void {
 					// Multi-engine instances extend beyond port/starboard. AIS code
 					// 15 explicitly conveys the default navigation state.
 					!(field.LookupEnumeration === "ENGINE_INSTANCE" && code <= 252) &&
-					!(field.LookupEnumeration === "NAV_STATUS" && code === 15))
+					!(field.LookupEnumeration === "NAV_STATUS" && code === 15) &&
+					// PGN 129038 defines seconds 0..59 numerically. Only the
+					// special modes 60..63 have TIME_STAMP lookup labels.
+					!(field.LookupEnumeration === "TIME_STAMP" && code < 60))
 			) {
 				throw new N2KValidationError(`Invalid lookup ${key} = ${String(value)}`, key);
 			}

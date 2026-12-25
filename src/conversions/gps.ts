@@ -379,6 +379,13 @@ export default function createGpsConversion(
 			};
 		},
 		onStreamValue: (_index, sample, value) => {
+			if (!validPosition(value) || !fixQuality(app, sample)) {
+				gnss.observe(sample);
+				// A disconnected standby receiver cannot invalidate the selected fix.
+				if (source !== sample.source) return false;
+				cancel();
+				return true;
+			}
 			if (source !== sample.source) {
 				// A delayed duplicate from the previous receiver must not evict a
 				// newer pending fix or restart its own sequence after failover.
@@ -387,11 +394,6 @@ export default function createGpsConversion(
 				source = sample.source;
 				lastEpoch = undefined;
 				preferDetailsUntil = 0;
-			}
-			if (!validPosition(value) || !fixQuality(app, sample)) {
-				gnss.observe(sample);
-				cancel();
-				return true;
 			}
 			gnss.observe(sample, value);
 			// Audit windows may contain both a full and a rapid fix. Capture the

@@ -11,7 +11,7 @@ const MAX_RECEIVERS = 32;
 interface Fix {
 	observed: number;
 	timestamp: number;
-	sid: number;
+	sid?: number;
 }
 
 export function sameSample(a?: StreamInput, b?: StreamInput): boolean {
@@ -33,23 +33,24 @@ export class GnssFixSid {
 		if (!source) return;
 		const previous = this.fixes.get(source);
 		if (previous && timestamp < previous.timestamp) return;
-		if (!position) {
-			this.fixes.delete(source);
-			this.window = this.window.filter((fix) => fix.source !== source);
-			return;
-		}
-		// Different sentence precision at a single epoch must not relabel
-		// a cached course or quality report when the position changes.
-		if (previous?.timestamp === timestamp) return;
-		this.sid = (this.sid + 1) % (N2K_SID_MAX + 1);
+		// Never mint a new SID for a duplicate or restore an invalidated epoch.
+		if (position && previous?.timestamp === timestamp) return;
 		this.fixes.delete(source);
 		if (this.fixes.size >= MAX_RECEIVERS) {
 			const oldest = this.fixes.keys().next().value;
 			if (oldest !== undefined) this.fixes.delete(oldest);
 		}
 		const now = Date.now();
+		if (!position) {
+			// Retain the timestamp without a SID. A buffered fix from this
+			// receiver must not take over after a disconnect and failover.
+			this.fixes.set(source, { timestamp, observed: now });
+			this.window = this.window.filter((fix) => fix.source !== source);
+			return;
+		}
+		this.sid = (this.sid + 1) % (N2K_SID_MAX + 1);
 		this.window = this.window.filter((fix) => now - fix.observed <= 2 * STREAM_DEBOUNCE_MS);
-		if (previous && now - previous.observed <= STREAM_DEBOUNCE_MS) {
+		if (previous?.sid !== undefined && now - previous.observed <= STREAM_DEBOUNCE_MS) {
 			if (this.window.length >= MAX_RECEIVERS) this.window.shift();
 			this.window.push({ ...previous, source });
 		}

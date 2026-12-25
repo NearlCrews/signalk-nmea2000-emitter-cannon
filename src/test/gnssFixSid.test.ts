@@ -592,3 +592,40 @@ it("paces writes on elapsed time even when the wall clock jumps forward", async 
 	expect(full()).toHaveLength(2);
 	manager.stop();
 });
+
+it.each(["delayed after invalidation", "foreign disconnect"])(
+	"isolates the pending receiver on %s",
+	async (scenario) => {
+		const { start, detailed, full, send, messages } = replay();
+		const manager = start();
+		detailed(9);
+		await vi.advanceTimersByTimeAsync(100);
+		if (scenario === "delayed after invalidation") send("navigation.position", null);
+		await vi.advanceTimersByTimeAsync(400);
+		detailed(10, "receiverB");
+		await vi.advanceTimersByTimeAsync(200);
+		if (scenario === "delayed after invalidation") detailed(9, "receiverA", epoch);
+		else send("navigation.position", null);
+		await vi.advanceTimersByTimeAsync(1400);
+		expect(messages.filter((m) => m.pgn === 129025).map((m) => m.fields.latitude)).toEqual([9, 10]);
+		expect(full().map((m) => m.fields.latitude)).toEqual([9, 10]);
+		expect(full()[1]?.fields.sid).toBe(1);
+		manager.stop();
+	},
+);
+
+it("revokes invalidated SIDs without reviving an old fix or blocking recovery", () => {
+	const fixes = new GnssFixSid();
+	const first = sample();
+	fixes.observe(first, position);
+	vi.advanceTimersByTime(2);
+	const lost = sample();
+	fixes.observe(lost);
+	fixes.observe(first, position);
+	fixes.observe(lost, position);
+	expect(fixes.correlated(first)).toBeUndefined();
+	expect(fixes.current(lost)).toBeUndefined();
+	vi.advanceTimersByTime(10);
+	fixes.observe(sample(), position);
+	expect(fixes.current(sample())).toBe(1);
+});

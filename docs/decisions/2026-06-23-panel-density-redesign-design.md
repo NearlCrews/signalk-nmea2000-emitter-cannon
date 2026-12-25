@@ -30,6 +30,7 @@ Four UI and UX reviews converged on a shared foundation, with three forks the
 user resolved:
 
 Shared foundation:
+
 - Dense rows in one bordered surface separated by hairline dividers, not boxed
   cards. Single column. A 3 px left status rail carries live state as a
   supporting cue.
@@ -38,6 +39,7 @@ Shared foundation:
 - Per-category Enable all and Disable all on the section header.
 
 Resolved forks (all to the recommended pick):
+
 1. Edit model: inline accordion. A row expands in place to reveal its editor,
    one row open at a time. Reuses the existing edit body and gives the big
    mapping tables full column width. Chosen over a docked side Inspector.
@@ -238,6 +240,7 @@ subset of a category and a category-scoped bulk action there would be surprising
 ## Component changes
 
 Add:
+
 - `PanelToolbar.tsx`: the toolbar (labelled region, search, status chip, view
   toggle, theme, wizard shortcut, `--skn-toolbar-height`).
 - `ConversionRow.tsx`: the dense collapsed row (rail, checkbox, caret, title,
@@ -247,6 +250,7 @@ Add:
   is already 320 lines and a combined row-plus-detail file would exceed 400.
 
 Modify:
+
 - `PluginConfigurationPanel.tsx`: new composition; single-open `expandedKey:
   string | null` with a stable toggle; `setEnabledForKeys`; `jumpToFirstError`
   updated (see State and data flow); toolbar wiring; the `panel:*` disclosure

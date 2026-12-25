@@ -44,7 +44,7 @@ should not have to know which Signal K path maps to which PGN.
 ## 3. Resolved design decisions
 
 | Decision | Choice |
-|---|---|
+| --- | --- |
 | Trust model | Hybrid. Confident enables auto-apply. Disables and source-filter changes are parked for user approval. |
 | Bus detection | Source-based. A path whose only live `$source` is an N2K device is treated as already on the bus and not recommended. |
 | QuestDB | Optional, off by default. Local, queried over the HTTP REST API. Absent or unreachable QuestDB yields a live-only inventory with a non-fatal note. |
@@ -211,7 +211,7 @@ implementation.
 A new `advisor` block in the TypeBox `RootConfig`, every field defaulted so an
 existing config with no `advisor` block loads unchanged.
 
-```
+```text
 advisor: {
   enabled:    boolean   // default false, master switch for the whole feature
   openRouter: {

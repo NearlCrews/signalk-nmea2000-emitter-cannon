@@ -26,7 +26,7 @@ Single source of truth for the config shape: TypeBox. `Type.Object({...})` retur
 ## 3. Decisions locked in brainstorming
 
 | Decision | Choice | Rationale |
-|---|---|---|
+| --- | --- | --- |
 | v1 scope | Full replacement of `src/schema.ts` | User chose this over "panel + minimal schema fallback" and "status dashboard only". |
 | Discovery model | Live discovery via plugin HTTP API | Dropdowns populated from `app.streambundle.getAvailablePaths()` and `/sources`. Falls back to free text when no live data. |
 | Schema source | TypeBox (`@sinclair/typebox`) | One definition produces both TypeScript types (via `Static<>`) and JSON Schema. Matches signalk-questdb. |
@@ -36,7 +36,7 @@ Single source of truth for the config shape: TypeBox. `Type.Object({...})` retur
 
 ## 4. File layout
 
-```
+```text
 src/
   config/
     schema.ts            // TypeBox: RootConfig, Conversion. Derived type Config = Static<typeof RootConfig>.
@@ -199,7 +199,7 @@ export interface StatusSnapshot {
 
 ## 7. Panel UI
 
-```
+```text
 PluginConfigurationPanel ({ configuration, save })
 ├── StatusDashboard         // ready dot, enabled X/Y, msg rate, error badge; 3s poll, paused when tab hidden
 ├── PresetChips             // [Basic Nav] [Engine Set] [Full AIS] [Environmental] ...
@@ -309,7 +309,7 @@ Verified against `@signalk/server-admin-ui@2.27.0` source and confirmed across 1
 ## 10. Testing
 
 | Layer | Scope |
-|---|---|
+| --- | --- |
 | Unit (Vitest) | `src/config/schema.ts` round-trip + JSON Schema validity; `migrateLegacyConfig` fixtures (one per family with extras); `src/api/discovery.ts` and `PluginManager.getStatusSnapshot()` with mocked SignalKApp; existing conversion tests stay green (metadata additions are passive). |
 | Integration (Vitest, new `src/test/api.test.ts`) | In-process Express + supertest. Hit each endpoint, assert response matches the TypeBox interface. No real signalk-server. |
 | Live smoke (manual) | Per the project feedback memory, the developer can restart the local signalk-server and the user provides feedback in the admin UI. Performed after each implementation milestone. |
@@ -325,7 +325,7 @@ The React panel itself receives **no automated tests in v1**. Component tests on
 ## 12. Risks
 
 | Risk | Likelihood | Mitigation |
-|---|---|---|
+| --- | --- | --- |
 | Future admin UI deprecates federation API | low | Mirror questdb's federation shape exactly; pattern is in production across 13+ plugins. |
 | Webpack + esbuild build configs drift | medium | Single `npm run build` orchestrates both; one CI lane runs the full chain. |
 | Discovery endpoints leak | low | All four `/api/*` endpoints gated by `addAdminMiddleware`. Smoke-test during live phase. |

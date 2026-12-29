@@ -42,7 +42,7 @@ import { isDefined, pathToPropName, stripSubIndex, subIndexKey } from "./utils/p
 import { withCanonicalPgnPriority } from "./utils/pgnPriorities.js";
 import { resolveRefreshInterval } from "./utils/refreshInterval.js";
 import { clearAllSmoothers } from "./utils/smoothing.js";
-import { isIntegerInRange } from "./utils/validation.js";
+import { isIntegerInRange, isPlainObject } from "./utils/validation.js";
 
 const SOURCE_METADATA_TTL_MS = 1000;
 
@@ -1290,7 +1290,14 @@ export class PluginManager {
 					(previous && previous.source === source && at < previous.timestamp)
 				)
 					return;
+				const metadata: unknown = streamData.source;
 				const input: StreamInput = {
+					...(skKey === "navigation.position" &&
+					isPlainObject(metadata) &&
+					metadata.type === "NMEA0183" &&
+					typeof metadata.sentence === "string"
+						? { sentence: metadata.sentence }
+						: {}),
 					...(source ? { source } : {}),
 					timestamp: at,
 					revision: (previous?.revision ?? 0) + 1,

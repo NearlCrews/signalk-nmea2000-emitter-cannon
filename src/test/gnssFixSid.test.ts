@@ -380,11 +380,22 @@ function replay() {
 		});
 		return manager;
 	};
-	function send(path: string, value: unknown, timestamp = Date.now(), source = "receiverA") {
+	function send(
+		path: string,
+		value: unknown,
+		timestamp = Date.now(),
+		source = "receiverA",
+		sentence?: string,
+	) {
 		tree.set(path, leaf(value, source, timestamp));
 		const listener = listeners.get(path);
 		if (!listener) throw new Error(`Not subscribed: ${path}`);
-		listener({ ...leaf(value, source, timestamp), path, isMeta: false });
+		listener({
+			...leaf(value, source, timestamp),
+			path,
+			isMeta: false,
+			...(sentence ? { source: { type: "NMEA0183", sentence } } : {}),
+		});
 	}
 	const full = () => messages.filter((m) => m.pgn === 129029);
 	function detailed(latitude: number, source = "receiverA", timestamp = Date.now()) {
@@ -628,4 +639,104 @@ it("revokes invalidated SIDs without reviving an old fix or blocking recovery", 
 	vi.advanceTimersByTime(10);
 	fixes.observe(sample(), position);
 	expect(fixes.current(sample())).toBe(1);
+});
+
+// Issue #76. Use the receive-time offsets from the two navigation snapshots
+// and synthetic coordinates. Each CAN capture contains 119 full reports.
+it.each([20, 0, 1])(
+	"keeps the GGA quality and one SID per fix with GLL delay %i ms (0 = filtered)",
+	async (delay) => {
+		const { start, send, full, tree, messages } = replay();
+		const manager = start();
+		const src = "gps.GP";
+		for (let i = 0; i < 119; i++) {
+			const at = epoch + i * 1000;
+			await vi.advanceTimersByTimeAsync(at - Date.now());
+			send("navigation.position", position, at, src, "RMC");
+			send("navigation.speedOverGround", 2, at, src, "RMC");
+			await vi.advanceTimersByTimeAsync(8);
+			send("navigation.position", position, at + 8, src, "GGA");
+			// The parser delivers position first, then the rest of this update.
+			tree.set("navigation.gnss.methodQuality", leaf("GNSS Fix", src));
+			tree.set("navigation.gnss.satellites", leaf(i % 2 === 0 ? 9 : 7, src));
+			send("navigation.gnss.horizontalDilution", i % 2 === 0 ? 0.92 : 1.12, at + 8, src, "GGA");
+			if (delay) {
+				await vi.advanceTimersByTimeAsync(delay);
+				send("navigation.position", position, Date.now(), src, "GLL");
+			}
+		}
+		await vi.advanceTimersByTimeAsync(2500);
+		manager.stop();
+		expect(full()).toHaveLength(119);
+		// Resends may repeat a SID. Each new fix must occur in order.
+		const observedIds = (pgn: number) => [
+			...new Set(messages.filter((m) => m.pgn === pgn).map((m) => m.fields.sid)),
+		];
+		const expectedIds = full().map((m) => m.fields.sid);
+		expect(observedIds(129539)).toEqual(expectedIds);
+		expect(observedIds(129026)).toEqual(expectedIds);
+		for (const [i, message] of full().entries()) {
+			const { bytes, decoded } = encode(message);
+			expect(decoded.fields).toMatchObject({
+				method: "GNSS fix",
+				numberOfSvs: i % 2 === 0 ? 9 : 7,
+				hdop: i % 2 === 0 ? 0.92 : 1.12,
+			});
+			// Method through HDOP from the filtered and unfiltered CAN captures.
+			expect(bytes.subarray(31, 36).toString("hex")).toBe(
+				i % 2 === 0 ? "1ffc095c00" : "1ffc077000",
+			);
+			expect(bytes[0]).toBe(i);
+			expect(bytes.readUInt32LE(3)).toBe((1258 + 1000 * i) * 10);
+		}
+	},
+);
+
+it("does not merge a different position, repeated sentence, late sample or different receiver", () => {
+	const ids = new GnssFixSid();
+	for (const [i, [sentence, offset, latitude, source]] of (
+		[
+			["RMC", 0, 1, "A"],
+			["GGA", 8, 2, "A"],
+			["GGA", 12, 2, "A"],
+			["GLL", 21, 2, "B"],
+			["GLL", 110, 2, "A"],
+		] as const
+	).entries()) {
+		const input = { ...sample(source, epoch + offset), sentence };
+		ids.observe(input, { latitude, longitude: 2 });
+		expect(ids.current(input)).toBe(i);
+	}
+});
+
+it("rejects invalid GGA quality even when GLL arrives before the audit and recovers on the next fix", async () => {
+	const { start, send, tree, full, messages } = replay();
+	const manager = start();
+	send("navigation.position", position, epoch, "gps.GP", "GGA");
+	tree.set("navigation.gnss.methodQuality", leaf("No GPS", "gps.GP"));
+	await vi.advanceTimersByTimeAsync(5);
+	send("navigation.position", position, Date.now(), "gps.GP", "GLL");
+	await vi.advanceTimersByTimeAsync(995);
+	expect(messages).toEqual([]);
+	send("navigation.position", position, Date.now(), "gps.GP", "RMC");
+	await vi.advanceTimersByTimeAsync(300);
+	expect(full()).toHaveLength(1);
+	expect(full()[0]?.fields).not.toHaveProperty("method");
+	manager.stop();
+});
+
+it("never carries a burst's quality past expiry or into an unrelated fix", () => {
+	const ids = new GnssFixSid();
+	const first = { ...sample(), sentence: "GGA" };
+	ids.observe(first, position);
+	vi.advanceTimersByTime(20);
+	const last = { ...sample(), sentence: "GLL" };
+	ids.observe(last, position);
+	expect(ids.reportInput(last)).toBe(first);
+	vi.advanceTimersByTime(FIX_STALE_MS - 20);
+	expect(ids.reportInput(last)).toBe(last);
+	expect(ids.correlated(first)).toBeUndefined();
+	const other = { ...sample(), sentence: "RMC" };
+	ids.observe(other, position);
+	expect(ids.reportInput(other)).toBe(other);
 });

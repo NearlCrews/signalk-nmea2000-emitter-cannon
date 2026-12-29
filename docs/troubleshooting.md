@@ -192,7 +192,8 @@ Increasing the resend interval cannot restore an expired fix.
 - **Rapid position but no quality.** PGN 129025 can arrive before PGN
   129029. The plugin allows up to 200 ms for details and limits 129029 to
   one report per second. Check that quality and position share a publisher
-  and fix timestamp. A known invalid fix suppresses position.
+  and fix timestamp. For NMEA 0183, check the [position sentence
+  matching rules](output-safety.md). A known invalid fix suppresses position.
 - **One last detailed report after input stops.** An early fix may wait
   for the next output slot. Check its original timestamp and sequence
   identifier. Repeated reports with new times warrant checking whether an

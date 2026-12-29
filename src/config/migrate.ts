@@ -1,4 +1,5 @@
-import { DEFAULT_GLOBAL_RESEND_SECONDS } from "../constants.js";
+import { DEFAULT_GLOBAL_RESEND_SECONDS, MAX_RESEND_SECONDS } from "../constants.js";
+import { pathToPropName } from "../utils/pathUtils.js";
 import { isPlainObject } from "../utils/validation.js";
 import type { Config, ConversionConfig } from "./schema.js";
 
@@ -88,6 +89,44 @@ function normalizeNestedEntry(value: unknown): ConversionConfig {
 	};
 }
 
+// Legacy settings can contain fractional seconds. Round up to avoid sending
+// more often than requested. Reject sub-millisecond timers through normal validation.
+function wholeSeconds(value: number) {
+	return value >= 0.001 && value <= MAX_RESEND_SECONDS ? Math.ceil(value) : value;
+}
+
+const navigationPaths = [
+	"navigation.position",
+	"navigation.courseOverGroundTrue",
+	"navigation.speedOverGround",
+	"navigation.gnss.horizontalDilution",
+	"navigation.gnss.positionDilution",
+	"navigation.gnss.satellitesInView",
+	"navigation.gnss.methodQuality",
+	"navigation.gnss.antennaAltitude",
+	"navigation.gnss.geoidalSeparation",
+	"navigation.gnss.integrity",
+	"navigation.gnss.method",
+	"navigation.gnss.numberOfSatellites",
+];
+
+function migrateNavigationPins(key: string, sources: Record<string, string>) {
+	if (!["GPS", "GPS_LOCATION", "COG_SOG", "GNSS_DOPS", "GNSS_SATELLITES"].includes(key)) return;
+	// The retired quality input used X.XX as a placeholder. GPS takes its
+	// quality from the pinned position's publisher.
+	if (key === "GPS" && sources.navigationgnssmethodQuality === "X.XX")
+		delete sources.navigationgnssmethodQuality;
+	for (const path of navigationPaths) {
+		const alias = pathToPropName(path);
+		const pin = sources[alias];
+		if (pin === undefined) continue;
+		// Conflicting pins must still block output until the user repairs them.
+		if (sources[path] !== undefined && sources[path] !== pin) continue;
+		sources[path] = pin;
+		delete sources[alias];
+	}
+}
+
 export function migrateLegacyConfig(raw: unknown): Config {
 	const flat = flattenConfigEnvelope(raw);
 	let migrated: Config;
@@ -146,6 +185,12 @@ export function migrateLegacyConfig(raw: unknown): Config {
 	// number input stays controlled.
 	if (typeof migrated.globalResendInterval !== "number") {
 		migrated.globalResendInterval = DEFAULT_GLOBAL_RESEND_SECONDS;
+	}
+
+	migrated.globalResendInterval = wholeSeconds(migrated.globalResendInterval);
+	for (const [key, entry] of Object.entries(migrated.conversions)) {
+		entry.resend = wholeSeconds(entry.resend);
+		migrateNavigationPins(key, entry.sources);
 	}
 
 	// The Config Advisor no longer uses OpenRouter. Strip a legacy

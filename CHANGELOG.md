@@ -5,6 +5,21 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+<a id="v1131"></a>
+
+## [1.13.1] - 2026-12-29
+
+### Fixed
+
+- Keep GGA or GNS fix quality in PGN 129029 when a trailing GLL sentence
+  repeats the same position. Correlated NMEA 0183 position sentences now
+  advance the sequence identifier once per fix. Thanks to sirlanz for the
+  [report and captures](https://github.com/NearlCrews/signalk-nmea2000-emitter-cannon/issues/76).
+- Round saved fractional resend intervals of at least one millisecond up
+  to whole seconds. Keep zero unchanged and reject unsafe intervals.
+- Consolidate matching legacy navigation publisher keys without overriding
+  conflicting filters. Remove the obsolete GPS quality placeholder.
+
 <a id="v1130"></a>
 
 ## [1.13.0] - 2026-12-25

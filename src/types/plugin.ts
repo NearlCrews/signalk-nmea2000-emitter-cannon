@@ -21,6 +21,7 @@ export interface ConversionOptions {
 // `conversions` keyed by each module's `optionKey`, narrowing every read
 // to `ConversionOptions | undefined` instead of the wide wire-format union.
 export interface StreamInput {
+	sentence?: string;
 	source?: string;
 	timestamp: number;
 	revision: number;

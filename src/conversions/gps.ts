@@ -417,7 +417,7 @@ export default function createGpsConversion(
 			}
 			const sid = gnss.current(input);
 			if (input?.source && sid === undefined) return [];
-			const current = reportFor(app, input, position, sid);
+			const current = reportFor(app, gnss.reportInput(input), position, sid);
 			if (!current) {
 				if (input) gnss.observe(input);
 				cancel();

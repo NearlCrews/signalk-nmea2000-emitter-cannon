@@ -18,18 +18,16 @@ messages before connecting a gateway.
 > Based on [signalk-to-nmea2000](https://github.com/SignalK/signalk-to-nmea2000)
 > by Scott Bender and the Signal K community.
 
-## What's new in 1.13.0
+## What's new in 1.13.1
 
-- **Preview traffic.** Dry run shows message details, sample age, competing
-  publishers, and estimated traffic without sending anything to the bus.
-- **Keep GPS fixes together.** Detailed reports use the time and quality
-  data from the same fix and discard stale positions.
-- **Select AIS and DSC individually.** Presets, the wizard, and Config Advisor
-  can no longer enable these conversions.
-- **Check receiver support.** Compare the PGNs each model lists for reception
-  and transmission. A receiver may display only some fields of a listed PGN.
+- **Keep GPS quality visible.** A matching GLL sentence no longer hides
+  GGA or GNS fix quality from PGN 129029.
+- **Count each fix once.** Matching NMEA 0183 position sentences share a
+  sequence identifier even when the server timestamps them separately.
+- **Load older settings.** Fractional resend intervals round up to whole
+  seconds. Matching navigation publisher filters use a single dotted path.
 
-[Release notes for 1.13.0](https://github.com/NearlCrews/signalk-nmea2000-emitter-cannon/blob/main/CHANGELOG.md#v1130) · [Full changelog](https://github.com/NearlCrews/signalk-nmea2000-emitter-cannon/blob/main/CHANGELOG.md)
+[Release notes for 1.13.1](https://github.com/NearlCrews/signalk-nmea2000-emitter-cannon/blob/main/CHANGELOG.md#v1131) · [Full changelog](https://github.com/NearlCrews/signalk-nmea2000-emitter-cannon/blob/main/CHANGELOG.md)
 
 ## Features
 

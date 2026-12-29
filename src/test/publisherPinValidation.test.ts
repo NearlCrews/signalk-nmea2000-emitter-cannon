@@ -69,3 +69,33 @@ describe("publisher pin safety", () => {
 		).toBe("clear");
 	});
 });
+
+it("migrates the fractional timers and redundant GPS pins from issue #76 without widening a filter", () => {
+	const saved = {
+		globalResendInterval: 0.5,
+		conversions: {
+			GPS_LOCATION: { enabled: true, resend: 0.5, sources: { navigationposition: "gps.GP" } },
+			GPS: {
+				enabled: true,
+				resend: 0.5,
+				sources: {
+					"navigation.position": "gps.GP",
+					navigationposition: "gps.GP",
+					navigationgnssmethodQuality: "X.XX",
+				},
+			},
+			COG_SOG: { enabled: true, resend: 1.25, sources: { navigationspeedOverGround: "gps.GP" } },
+		},
+	};
+	const migrated = migrateLegacyConfig(saved);
+	expect(migrated.globalResendInterval).toBe(1);
+	expect(migrated.conversions.GPS_LOCATION?.resend).toBe(1);
+	expect(migrated.conversions.GPS?.sources).toEqual({ "navigation.position": "gps.GP" });
+	expect(migrated.conversions.COG_SOG).toMatchObject({
+		resend: 2,
+		sources: { "navigation.speedOverGround": "gps.GP" },
+	});
+	expect(migrateLegacyConfig(migrated)).toEqual(migrated);
+	expect(buildPluginOptions(saved).errors.size).toBe(0);
+	expect(buildPluginOptions(config({ [legacy]: "A", [path]: "B" })).errors.has("GPS")).toBe(true);
+});

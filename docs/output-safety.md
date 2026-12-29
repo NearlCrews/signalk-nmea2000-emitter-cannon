@@ -56,7 +56,8 @@ A resend uses the original timestamp and checks freshness again.
 
 - The global resend interval defaults to five seconds. Zero disables global
   resend. Zero on a conversion inherits the global interval. The maximum
-  is 2147483 whole seconds at either level. Invalid global numbers disable
+  is 2147483 whole seconds at either level. Saved fractions of at least
+  one millisecond round up to the next whole second within that range. Invalid global numbers disable
   global resend. Invalid individual intervals block the conversion.
 - Navigation position, COG, SOG and dilution inputs expire after three
   seconds. Most other measurements expire after ten seconds. Slower sensors
@@ -66,6 +67,12 @@ A resend uses the original timestamp and checks freshness again.
   timestamp. PGNs 129026, 129029, 129539 and 129540 share SID 0 through 252
   only for correlated samples. Without a matching fix the SID is unavailable.
   A new epoch at standstill advances the SID. Resends never do.
+- For NMEA 0183 receivers that timestamp sentences separately, an RMC
+  followed by GGA or GNS and an optional GLL can share a fix. GGA or GNS
+  can also start the group. This requires the same publisher, identical
+  latitude and longitude, sentence metadata and a span of at most 50 ms.
+  The detail fields still have to match the GGA or GNS timestamp exactly.
+  Repeated sentences with a new timestamp start a new fix.
 - PGN 129025 stays on the rapid stream. For PGN 129029 the scheduler
   allows up to 200 ms for details at startup and after the expected
   one-second interval. A complete fix takes priority over a plain position.
